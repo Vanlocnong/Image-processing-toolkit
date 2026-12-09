@@ -1,0 +1,60 @@
+{
+  "image_size": [
+    320,
+    240
+  ],
+  "dark": 40,
+  "light": 200,
+  "noise_sigma": 3.0,
+  "edge_vertical": {
+    "polarity": "dark_to_light",
+    "edge_x": 150.3,
+    "angle_deg": 0
+  },
+  "edge_slanted": {
+    "polarity": "dark_to_light",
+    "edge_x_at_center_row": 160.0,
+    "angle_deg": 5,
+    "note": "slanted-edge 5°, cũng dùng cho MTF/SFR sau này"
+  },
+  "blobs": [
+    {
+      "shape": "circle",
+      "cx": 60,
+      "cy": 60,
+      "r": 20,
+      "area_approx": 1256.6
+    },
+    {
+      "shape": "circle",
+      "cx": 250,
+      "cy": 70,
+      "r": 12,
+      "area_approx": 452.4
+    },
+    {
+      "shape": "rect",
+      "x": 120,
+      "y": 140,
+      "w": 60,
+      "h": 40,
+      "area_approx": 2400
+    },
+    {
+      "shape": "circle",
+      "cx": 70,
+      "cy": 180,
+      "r": 30,
+      "area_approx": 2827.4
+    }
+  ],
+  "circle": {
+    "cx": 160.25,
+    "cy": 120.75,
+    "r": 70.5
+  },
+  "gradient": {
+    "left": 30,
+    "right": 220
+  }
+}
