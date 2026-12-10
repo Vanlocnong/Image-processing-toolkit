@@ -12,7 +12,7 @@ Bộ tool xử lý ảnh xám kiểu Cognex VisionPro, tự viết bằng Python
 
 Các tool được nối bằng Pipeline/Job cấu hình JSON, sau này có GUI vẽ ROI.
 
-**Trạng thái:** Giai đoạn 0 (setup) xong. Có lớp nền `ROI`, `Tool`, `HistogramTool`, bộ ảnh mẫu tổng hợp và 9 test.
+**Trạng thái:** Giai đoạn 1 đang làm. Có lớp nền `ROI`, `Tool`, `HistogramTool`, `CaliperTool` (dò nhiều cạnh subpixel, đo bề rộng cặp cạnh), bộ ảnh mẫu tổng hợp và 36 test.
 
 ## Cài đặt (Windows, PowerShell)
 
@@ -28,6 +28,7 @@ pip install -e ".[dev]"
 ```powershell
 python samples\generate_samples.py   # tạo ảnh mẫu tổng hợp vào samples\images
 pytest -v                             # chạy test
+python scripts\caliper_demo.py        # đo thử bằng Caliper, lưu overlay + đồ thị vào output\caliper
 ```
 
 ## Khái niệm cốt lõi
@@ -48,6 +49,22 @@ img = cv2.imread("samples/images/gradient.png", cv2.IMREAD_GRAYSCALE)
 r = HistogramTool().run(img, RectROI(0, 0, 50, 240))
 print(r["mean"], r["std"])
 ```
+
+Đo bề rộng bằng Caliper:
+
+```python
+from tests.synthetic import make_bars
+from vision_toolkit.tools import CaliperTool
+
+img = make_bars([(120.4, 200.7)])                     # thanh sáng tự sinh, rộng 80.3 px
+r = CaliperTool(mode="pair", expected_width=80).run(img, RectROI(80, 20, 160, 200))
+print(r["width"], r["edges"])                         # r.overlay là ảnh BGR để xem
+```
+
+Đặt ROI cắt ngang cạnh, cạnh cách hai đầu ROI ít nhất khoảng 6 px. Sai số hệ thống của parabol
+3 điểm với cạnh mờ kiểu quang học: tối đa khoảng 0.02 px khi `filter_sigma=1`, 0.04 px khi tắt lọc.
+
+![Đo bề rộng thanh sáng bằng Caliper](docs/images/caliper_bar_width.png)
 
 ## Ảnh mẫu (samples/images)
 

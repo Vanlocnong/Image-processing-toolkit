@@ -27,8 +27,11 @@ def add_noise(img: np.ndarray, sigma: float = 3.0) -> np.ndarray:
 
 def edge_image(angle_deg: float, edge_x: float, blur: float = 1.0) -> np.ndarray:
     """Cạnh tối→sáng: bên trái tối, bên phải sáng. Cạnh đi qua (edge_x, H/2),
-    nghiêng angle_deg so với phương thẳng đứng. Render bằng supersampling ×8
-    để có vị trí cạnh subpixel thật."""
+    nghiêng angle_deg so với phương thẳng đứng. Render bằng supersampling ×8,
+    pixel con bị cạnh cắt ngang lấy giá trị theo tỉ lệ diện tích.
+
+    Không được gán cứng pixel con là tối hoặc sáng: khi đó cạnh chỉ nằm được ở bội số 1/8 px,
+    và cạnh "150.3" thật ra nằm ở 150.25 (lỗi của bản Ngày 1, Caliper phát hiện ở buổi 2)."""
     ss = 8
     yy, xx = np.mgrid[0:H * ss, 0:W * ss].astype(np.float64)
     xx = (xx + 0.5) / ss - 0.5  # tâm pixel con, về hệ tọa độ pixel gốc
@@ -36,7 +39,7 @@ def edge_image(angle_deg: float, edge_x: float, blur: float = 1.0) -> np.ndarray
     t = np.deg2rad(angle_deg)
     # khoảng cách có dấu tới đường cạnh
     d = (xx - edge_x) * np.cos(t) - (yy - H / 2) * np.sin(t)
-    hi = np.where(d >= 0, LIGHT, DARK).astype(np.float64)
+    hi = DARK + (LIGHT - DARK) * np.clip(d * ss + 0.5, 0, 1)
     img = hi.reshape(H, ss, W, ss).mean(axis=(1, 3))
     if blur > 0:
         img = cv2.GaussianBlur(img, (0, 0), blur)
