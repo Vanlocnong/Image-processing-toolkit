@@ -10,7 +10,13 @@ Năm bước, mỗi bước là một hàm nhỏ test riêng được:
 
 Quy ước tọa độ: tâm pixel là số nguyên (pixel 150 phủ từ 149.5 đến 150.5).
 
-Giới hạn hiện tại: hướng quét chỉ theo trục x hoặc y (RotatedRectROI ở buổi 3).
+Hai loại ROI:
+    RectROI         quét theo trục x hoặc y của ảnh, dùng thẳng pixel (không nội suy).
+                    pos = tọa độ ảnh (cột nếu direction="x", hàng nếu "y").
+    RotatedRectROI  quét theo trục riêng của ROI: direction="x" là trục u (width), "y" là trục v.
+                    Ảnh được lấy mẫu lại trên lưới xoay bằng nội suy song tuyến.
+                    pos = khoảng cách có dấu từ tâm ROI dọc hướng quét (giống Cognex).
+Mọi cạnh đều có thêm "x", "y": tọa độ ảnh của điểm cạnh trên đường giữa ROI.
 Nên đặt ROI sao cho cạnh cách hai đầu ROI ít nhất vài pixel (khoảng 3·filter_sigma + 3):
 sát mép thì bộ lọc thiếu dữ liệu một phía và vị trí bị kéo lệch.
 """
@@ -19,7 +25,7 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
-from ..core.roi import ROI, RectROI
+from ..core.roi import ROI, RectROI, RotatedRectROI
 from ..core.tool import Tool, ToolResult
 
 DARK_TO_LIGHT = "dark_to_light"
@@ -115,16 +121,17 @@ def pair_edges(edges: list[dict], polarity: str = "any",
 class CaliperTool(Tool):
     """Dò cạnh (mode="edges") hoặc đo bề rộng giữa một cặp cạnh (mode="pair").
 
-    direction           "x": quét trái→phải, tìm cạnh dọc. "y": quét trên→dưới, tìm cạnh ngang.
+    direction           RectROI: "x" quét trái→phải (tìm cạnh dọc), "y" quét trên→dưới (cạnh ngang).
+                        RotatedRectROI: "x" quét theo trục u (width) của ROI, "y" theo trục v.
     polarity            loại cạnh cần tìm; ở mode="pair" là polarity của cạnh thứ nhất.
     filter_sigma        độ mịn Gauss trên profile (px), 0 = tắt.
     contrast_threshold  độ chênh mức xám tối thiểu qua cạnh.
     max_edges           mode="edges": chỉ giữ N cạnh tương phản cao nhất. mode="pair" không dùng.
     expected_width      mode="pair": ưu tiên cặp có bề rộng gần giá trị này (px).
 
-    Kết quả: values["edges"] = [{pos, polarity, contrast}] theo hướng quét (mode="pair": đúng 2 cạnh
+    Kết quả: values["edges"] = [{pos, polarity, contrast, x, y}] theo hướng quét (mode="pair": đúng 2 cạnh
     của cặp được chọn), values["width"] (None nếu không có cặp), values["profile"], values["gradient"],
-    values["origin"] (tọa độ ảnh của profile[0]). Không thấy cạnh thì success vẫn True, edges = [].
+    values["origin"] (pos của profile[0]). Không thấy cạnh thì success vẫn True, edges = [].
     """
     name = "Caliper"
 
@@ -152,15 +159,13 @@ class CaliperTool(Tool):
     def _process(self, image: np.ndarray, roi: ROI | None) -> ToolResult:
         if roi is None:
             roi = RectROI(0, 0, image.shape[1], image.shape[0])
-        if not isinstance(roi, RectROI):
-            raise TypeError(f"Caliper cần RectROI, nhận được {type(roi).__name__}")
-        x, y, w, h = roi.clipped_bbox(image.shape)
-        length = w if self.direction == "x" else h
+        patch, origin, to_xy, across, outline = self._sample(image, roi)
+        scan_x = self.direction == "x"
+        length = patch.shape[1] if scan_x else patch.shape[0]
         if length < 5:
             raise ValueError(f"ROI quá ngắn theo hướng quét ({length} px), cần ít nhất 5 px")
-        origin = x if self.direction == "x" else y
 
-        profile = project_profile(roi.crop(image), self.direction)
+        profile = project_profile(patch, self.direction)
         g = gradient(profile, self.filter_sigma)
         # Chế độ cặp cần thấy cả hai polarity thì mới ghép được.
         wanted = "any" if self.mode == "pair" else self.polarity
@@ -186,41 +191,72 @@ class CaliperTool(Tool):
             if not edges:
                 message = "Không tìm thấy cạnh"
 
-        # Điểm đại diện của cạnh: giữa ROI theo phương vuông góc (tâm pixel là số nguyên).
-        mid = (y + (h - 1) / 2) if self.direction == "x" else (x + (w - 1) / 2)
-        points = [(e["pos"], mid) if self.direction == "x" else (mid, e["pos"]) for e in edges]
+        # Điểm đại diện của cạnh: trên đường giữa ROI theo phương chiếu.
+        mid = (across[0] + across[1]) / 2
+        for e in edges:
+            e["x"], e["y"] = to_xy(e["pos"], mid)
+        points = [(e["x"], e["y"]) for e in edges]
         return ToolResult(
             self.name,
             values={"edges": edges, "width": width, "profile": profile, "gradient": g, "origin": origin},
             points=points,
-            overlay=self._draw(image, (x, y, w, h), edges, width),
+            overlay=self._draw(image, outline, to_xy, across, edges, width),
             message=message,
         )
 
-    def _draw(self, image, bbox, edges, width) -> np.ndarray:
+    def _sample(self, image: np.ndarray, roi: ROI):
+        """Đưa mọi loại ROI về cùng một dạng.
+
+        Trả về:
+            patch    ảnh con 2D, cột = trục u (direction "x"), hàng = trục v
+            origin   tọa độ quét của profile[0], để pos = origin + chỉ số
+            to_xy    hàm (pos, across) → (x, y) trong ảnh
+            across   (min, max) theo phương chiếu, để vẽ đường cạnh hết bề ngang ROI
+            outline  4 góc ROI (x, y) để vẽ
+        """
+        scan_x = self.direction == "x"
+        if isinstance(roi, RectROI):
+            x, y, w, h = roi.clipped_bbox(image.shape)
+            origin = x if scan_x else y
+            across = (y, y + h - 1) if scan_x else (x, x + w - 1)
+            outline = np.array([[x, y], [x + w - 1, y], [x + w - 1, y + h - 1], [x, y + h - 1]], float)
+
+            def to_xy(pos, a):
+                return (float(pos), float(a)) if scan_x else (float(a), float(pos))
+            return roi.crop(image), origin, to_xy, across, outline
+
+        if isinstance(roi, RotatedRectROI):
+            us, vs, _, _ = roi.sample_grid()
+            patch = roi.sample(image)  # lỗi nếu ROI ra ngoài ảnh: không đo trên dữ liệu bịa
+            scan, other = (us, vs) if scan_x else (vs, us)
+
+            def to_xy(pos, a):
+                u, v = (pos, a) if scan_x else (a, pos)
+                x, y = roi.to_image(u, v)
+                return float(x), float(y)
+            return patch, float(scan[0]), to_xy, (float(other[0]), float(other[-1])), roi.corners()
+
+        raise TypeError(f"Caliper cần RectROI hoặc RotatedRectROI, nhận được {type(roi).__name__}")
+
+    def _draw(self, image, outline, to_xy, across, edges, width) -> np.ndarray:
         """Ảnh BGR: ROI màu cam, cạnh tối→sáng xanh lá, sáng→tối đỏ, bề rộng vàng."""
         gray = image if image.dtype == np.uint8 else cv2.normalize(
             image, None, 0, 255, cv2.NORM_MINMAX, dtype=cv2.CV_8U)
         out = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
-        x, y, w, h = bbox
-        cv2.rectangle(out, (x, y), (x + w - 1, y + h - 1), (59, 169, 242), 1)
-
         shift = 4  # OpenCV nhận tọa độ nguyên; nhân 2^4 để vẽ được vị trí lẻ 1/16 px
 
-        def line(p, q, color):
-            p, q = [tuple(int(round(c * (1 << shift))) for c in pt) for pt in (p, q)]
-            cv2.line(out, p, q, color, 1, cv2.LINE_AA, shift)
+        def fix(pt):
+            return tuple(int(round(c * (1 << shift))) for c in pt)
 
-        scan_x = self.direction == "x"
+        def line(p, q, color):
+            cv2.line(out, fix(p), fix(q), color, 1, cv2.LINE_AA, shift)
+
+        cv2.polylines(out, [np.array([fix(c) for c in outline], np.int32)], True, (59, 169, 242), 1,
+                      cv2.LINE_AA, shift)
         for e in edges:
             color = (80, 200, 60) if e["polarity"] == DARK_TO_LIGHT else (60, 60, 230)
-            if scan_x:
-                line((e["pos"], y), (e["pos"], y + h - 1), color)
-            else:
-                line((x, e["pos"]), (x + w - 1, e["pos"]), color)
+            line(to_xy(e["pos"], across[0]), to_xy(e["pos"], across[1]), color)
         if width is not None:
-            a, b = edges[0]["pos"], edges[1]["pos"]
-            mid = y + h / 2 if scan_x else x + w / 2
-            p, q = ((a, mid), (b, mid)) if scan_x else ((mid, a), (mid, b))
-            line(p, q, (0, 220, 255))
+            mid = (across[0] + across[1]) / 2
+            line(to_xy(edges[0]["pos"], mid), to_xy(edges[1]["pos"], mid), (0, 220, 255))
         return out

@@ -1,7 +1,7 @@
 """ROI (Region of Interest) — vùng ảnh mà một Tool sẽ xử lý.
 
-Ngày 1 có 2 loại: RectROI (chữ nhật thẳng trục) và CircleROI.
-Các loại khác trong concept (rotated-rect, annulus, polygon) sẽ thêm ở Giai đoạn 3.
+Có 3 loại: RectROI (chữ nhật thẳng trục), RotatedRectROI (chữ nhật xoay, buổi 3) và CircleROI.
+Annulus, polygon sẽ thêm ở Giai đoạn 3.
 
 Quy ước tọa độ: x = cột, y = hàng, gốc (0, 0) ở góc trên-trái ảnh,
 đơn vị pixel. Giống OpenCV.
@@ -94,3 +94,102 @@ class CircleROI(ROI):
         H, W = shape[:2]
         yy, xx = np.ogrid[:H, :W]
         return (xx - self.cx) ** 2 + (yy - self.cy) ** 2 <= self.radius ** 2
+
+
+@dataclass(frozen=True)
+class RotatedRectROI(ROI):
+    """Chữ nhật xoay quanh tâm (cx, cy).
+
+    Hệ trục riêng của ROI:
+        u = (cos a,  sin a)   dọc theo width   (Caliper: hướng quét)
+        v = (−sin a, cos a)   dọc theo height  (Caliper: hướng chiếu, lấy trung bình)
+    Trục y của ảnh hướng xuống, nên angle_deg > 0 quay u từ +x về +y: thuận chiều kim đồng hồ
+    trên màn hình, giống cv2.RotatedRect. angle_deg = 0 thì u = +x, v = +y như RectROI.
+
+    Điểm ảnh (x, y) = tâm + u_local·u + v_local·v, với u_local ∈ [−width/2, width/2].
+    """
+    cx: float
+    cy: float
+    width: float
+    height: float
+    angle_deg: float = 0.0
+
+    def __post_init__(self):
+        if self.width <= 0 or self.height <= 0:
+            raise ValueError("width/height phải > 0")
+
+    @property
+    def axes(self) -> tuple[np.ndarray, np.ndarray]:
+        """Hai vector đơn vị (u, v) trong tọa độ ảnh."""
+        a = np.deg2rad(self.angle_deg)
+        return np.array([np.cos(a), np.sin(a)]), np.array([-np.sin(a), np.cos(a)])
+
+    def to_image(self, u, v) -> tuple[np.ndarray, np.ndarray]:
+        """Tọa độ cục bộ (u, v) của ROI → tọa độ ảnh (x, y). Nhận số hoặc mảng."""
+        eu, ev = self.axes
+        u, v = np.asarray(u, np.float64), np.asarray(v, np.float64)
+        return self.cx + u * eu[0] + v * ev[0], self.cy + u * eu[1] + v * ev[1]
+
+    def to_local(self, x, y) -> tuple[np.ndarray, np.ndarray]:
+        """Ngược lại: tọa độ ảnh (x, y) → (u, v). Ma trận xoay trực giao nên nghịch đảo = chuyển vị."""
+        eu, ev = self.axes
+        dx, dy = np.asarray(x, np.float64) - self.cx, np.asarray(y, np.float64) - self.cy
+        return dx * eu[0] + dy * eu[1], dx * ev[0] + dy * ev[1]
+
+    def corners(self) -> np.ndarray:
+        """4 góc (x, y) theo thứ tự: (−u,−v), (+u,−v), (+u,+v), (−u,+v)."""
+        su = np.array([-1, 1, 1, -1]) * self.width / 2
+        sv = np.array([-1, -1, 1, 1]) * self.height / 2
+        return np.stack(self.to_image(su, sv), axis=1)
+
+    def bounding_box(self):
+        c = self.corners()
+        x0, y0 = np.floor(c.min(axis=0)).astype(int)
+        x1, y1 = np.ceil(c.max(axis=0)).astype(int) + 1
+        return int(x0), int(y0), int(x1 - x0), int(y1 - y0)
+
+    def mask(self, shape):
+        H, W = shape[:2]
+        yy, xx = np.mgrid[:H, :W]
+        u, v = self.to_local(xx, yy)
+        return (np.abs(u) <= self.width / 2) & (np.abs(v) <= self.height / 2)
+
+    def sample_grid(self, step: float = 1.0) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Lưới điểm cách đều `step` px, đối xứng quanh tâm.
+
+        Trả về (us, vs, X, Y): us (n_u,), vs (n_v,) là tọa độ cục bộ; X, Y (n_v, n_u) là tọa độ ảnh.
+        Hàng = v, cột = u, nên với angle 0 lưới trùng đúng cách xếp pixel của ảnh.
+        """
+        n_u = max(int(round(self.width / step)), 1)
+        n_v = max(int(round(self.height / step)), 1)
+        us = (np.arange(n_u) - (n_u - 1) / 2) * step
+        vs = (np.arange(n_v) - (n_v - 1) / 2) * step
+        X, Y = self.to_image(us[None, :], vs[:, None])
+        return us, vs, X, Y
+
+    def sample(self, image: np.ndarray, step: float = 1.0) -> np.ndarray:
+        """Ảnh con đã "xoay thẳng": patch[j, i] = ảnh tại điểm lưới (us[i], vs[j]), nội suy song tuyến."""
+        _, _, X, Y = self.sample_grid(step)
+        return bilinear(image, X, Y)
+
+
+def bilinear(image: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """Nội suy song tuyến tại các điểm (x, y) lẻ, tính bằng float64.
+
+    Điểm nằm giữa 4 tâm pixel; trọng số mỗi pixel = diện tích hình chữ nhật đối diện:
+        I = (1−fx)(1−fy)·I00 + fx(1−fy)·I10 + (1−fx)fy·I01 + fx·fy·I11
+    Không dùng cv2.remap: OpenCV làm tròn fx, fy về bội số 1/32 px (sai tới 1/64 px mỗi mẫu).
+    Điểm nào ngoài vùng [0, W−1] × [0, H−1] thì báo lỗi, không tự chèn giá trị biên.
+    """
+    H, W = image.shape[:2]
+    x, y = np.asarray(x, np.float64), np.asarray(y, np.float64)
+    eps = 1e-9
+    if x.min() < -eps or y.min() < -eps or x.max() > W - 1 + eps or y.max() > H - 1 + eps:
+        raise ValueError(f"ROI vượt ra ngoài ảnh {W}x{H}")
+    x0 = np.clip(np.floor(x).astype(int), 0, max(W - 2, 0))
+    y0 = np.clip(np.floor(y).astype(int), 0, max(H - 2, 0))
+    fx, fy = x - x0, y - y0
+    img = image.astype(np.float64, copy=False)
+    x1, y1 = np.minimum(x0 + 1, W - 1), np.minimum(y0 + 1, H - 1)
+    return ((1 - fx) * (1 - fy) * img[y0, x0] + fx * (1 - fy) * img[y0, x1]
+            + (1 - fx) * fy * img[y1, x0] + fx * fy * img[y1, x1])

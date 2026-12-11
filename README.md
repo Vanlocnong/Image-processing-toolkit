@@ -12,7 +12,7 @@ Bộ tool xử lý ảnh xám kiểu Cognex VisionPro, tự viết bằng Python
 
 Các tool được nối bằng Pipeline/Job cấu hình JSON, sau này có GUI vẽ ROI.
 
-**Trạng thái:** Giai đoạn 1 đang làm. Có lớp nền `ROI`, `Tool`, `HistogramTool`, `CaliperTool` (dò nhiều cạnh subpixel, đo bề rộng cặp cạnh), bộ ảnh mẫu tổng hợp và 36 test.
+**Trạng thái:** Giai đoạn 1 đang làm. Có lớp nền `ROI` (gồm `RotatedRectROI`), `Tool`, `HistogramTool`, `CaliperTool` (dò nhiều cạnh subpixel, đo bề rộng cặp cạnh, quét theo hướng bất kỳ), bộ ảnh mẫu tổng hợp và 68 test.
 
 ## Cài đặt (Windows, PowerShell)
 
@@ -29,11 +29,12 @@ pip install -e ".[dev]"
 python samples\generate_samples.py   # tạo ảnh mẫu tổng hợp vào samples\images
 pytest -v                             # chạy test
 python scripts\caliper_demo.py        # đo thử bằng Caliper, lưu overlay + đồ thị vào output\caliper
+python scripts\caliper_rotated_demo.py  # Caliper với ROI xoay trên thanh nghiêng 5°, lưu vào output\caliper_rotated
 ```
 
 ## Khái niệm cốt lõi
 
-- **ROI**: vùng ảnh cần xử lý (`RectROI`, `CircleROI`; sau thêm rotated-rect, annulus, polygon).
+- **ROI**: vùng ảnh cần xử lý (`RectROI`, `RotatedRectROI`, `CircleROI`; sau thêm annulus, polygon).
 - **Tool**: nhận ảnh xám + ROI + tham số, trả về `ToolResult` (giá trị đo, pass/fail, tọa độ, overlay).
 - **Pipeline**: chuỗi Tool chạy tuần tự (Giai đoạn 4).
 - **Fixture**: hệ tọa độ bám theo vật, bù lệch vị trí (Giai đoạn 4).
@@ -66,12 +67,33 @@ print(r["width"], r["edges"])                         # r.overlay là ảnh BGR 
 
 ![Đo bề rộng thanh sáng bằng Caliper](docs/images/caliper_bar_width.png)
 
+### Caliper với ROI xoay
+
+`RotatedRectROI(cx, cy, width, height, angle_deg)`: trục u dọc width là hướng quét, trục v dọc height là
+hướng chiếu. Trục y của ảnh hướng xuống nên `angle_deg > 0` quay thuận chiều kim đồng hồ trên màn hình
+(giống `cv2.RotatedRect`). Ảnh được lấy mẫu lại trên lưới xoay bằng nội suy song tuyến tự viết (float64).
+Với ROI xoay, `pos` là khoảng cách có dấu từ tâm ROI; mọi cạnh có thêm `x`, `y` trong tọa độ ảnh.
+
+```python
+from tests.synthetic import make_slanted_bars
+from vision_toolkit.core import RotatedRectROI
+
+img = make_slanted_bars([(-40.15, 40.15)], angle_deg=5)    # thanh rộng 80.3 px nghiêng 5°
+r = CaliperTool(mode="pair").run(img, RotatedRectROI(159.5, 119.5, 160, 30, angle_deg=5))
+print(r["width"])                                          # ≈ 80.33; ROI thẳng trục cho ≈ 80.6
+```
+
+Góc ROI phải khớp góc vật: lệch δ thì bề rộng dài ra w/cos δ. Với thanh 80 px, lệch quá khoảng 1° là
+vượt 0.05 px. Đây là lý do cần Fixture (Giai đoạn 4) để xoay ROI theo vật.
+
+![ROI thẳng trục và ROI xoay trên thanh nghiêng 5°](docs/images/caliper_rotated_compare.png)
+
 ## Ảnh mẫu (samples/images)
 
 | File | Nội dung | Đáp án |
 |---|---|---|
 | edge_vertical.png | cạnh tối→sáng thẳng đứng | x = 150.3 px |
-| edge_slanted.png | cạnh nghiêng 5° | x = 160.0 tại hàng giữa |
+| edge_slanted.png | cạnh nghiêng 5° | x = 160.0 tại hàng y = 120 |
 | blobs.png | 3 hình tròn + 1 chữ nhật | tâm, diện tích |
 | circle.png | hình tròn | tâm (160.25, 120.75), r = 70.5 |
 | gradient.png | ánh sáng không đều | 30 → 220 |

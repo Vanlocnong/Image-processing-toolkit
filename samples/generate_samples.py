@@ -46,6 +46,33 @@ def edge_image(angle_deg: float, edge_x: float, blur: float = 1.0) -> np.ndarray
     return add_noise(img)
 
 
+def render(coverage_fn, blur: float = 1.0, ss: int = 8) -> np.ndarray:
+    """Vẽ cảnh theo đúng thứ tự vật lý: cảnh sắc nét trên lưới mịn ss×  →  làm mờ PSF ở lưới mịn
+    →  gộp ss×ss pixel con thành 1 pixel. (edge_image ở trên làm mờ SAU khi gộp pixel; với cạnh
+    thẳng đứng không sao, nhưng sai thứ tự nên các ảnh mới dùng hàm này.)
+
+    coverage_fn(x, y, ss) → phần sáng 0..1 của pixel con tâm (x, y), tọa độ pixel gốc."""
+    yy, xx = np.mgrid[0:H * ss, 0:W * ss].astype(np.float64)
+    fine = coverage_fn((xx + 0.5) / ss - 0.5, (yy + 0.5) / ss - 0.5, ss)
+    if blur > 0:
+        fine = cv2.GaussianBlur(fine, (0, 0), blur * ss, borderType=cv2.BORDER_REPLICATE)
+    return DARK + (LIGHT - DARK) * fine.reshape(H, ss, W, ss).mean(axis=(1, 3))
+
+
+def slanted_edge_image(angle_deg: float, edge_x: float, blur: float = 1.0) -> np.ndarray:
+    """Cạnh tối→sáng đi qua (edge_x, H/2), nghiêng angle_deg so với phương thẳng đứng
+    (đi xuống thì lệch sang phải). Pháp tuyến n = (cos a, −sin a): RotatedRectROI angle = −angle_deg.
+
+    Pixel con bị cạnh cắt lấy phần sáng theo khoảng cách có dấu tới cạnh (dốc rộng 1 pixel con),
+    nên cạnh đặt được ở vị trí lẻ bất kỳ, không bị làm tròn về bội số 1/8 px."""
+    t = np.deg2rad(angle_deg)
+
+    def coverage(x, y, ss):
+        d = (x - edge_x) * np.cos(t) - (y - H / 2) * np.sin(t)
+        return np.clip(d * ss + 0.5, 0, 1)
+    return add_noise(render(coverage, blur))
+
+
 def blobs_image() -> tuple[np.ndarray, list[dict]]:
     img = np.full((H, W), DARK, np.uint8)
     blobs = [
@@ -64,14 +91,16 @@ def blobs_image() -> tuple[np.ndarray, list[dict]]:
     return add_noise(img), blobs
 
 
-def circle_image(cx=160.25, cy=120.75, r=70.5) -> np.ndarray:
-    ss = 8
-    yy, xx = np.mgrid[0:H * ss, 0:W * ss].astype(np.float64)
-    xx = (xx + 0.5) / ss - 0.5
-    yy = (yy + 0.5) / ss - 0.5
-    inside = (xx - cx) ** 2 + (yy - cy) ** 2 <= r ** 2
-    img = np.where(inside, LIGHT, DARK).astype(np.float64).reshape(H, ss, W, ss).mean(axis=(1, 3))
-    return add_noise(img)
+def circle_image(cx=160.25, cy=120.75, r=70.5, blur=1.0) -> np.ndarray:
+    """Hình tròn sáng. Bản Ngày 1 gán cứng pixel con trong/ngoài nên biên chỉ nằm ở bội số 1/8 px
+    (cùng lỗi với edge_vertical cũ). Bản này dùng khoảng cách có dấu tới đường tròn như cạnh nghiêng.
+
+    Lưu ý khi làm Circle fit: làm mờ một hình tròn kéo đường 50% vào trong khoảng blur²/(2r)
+    ≈ 0.007 px với r = 70.5, nhỏ hơn nhiều so với mục tiêu 0.05 px."""
+    def coverage(x, y, ss):
+        d = r - np.hypot(x - cx, y - cy)
+        return np.clip(d * ss + 0.5, 0, 1)
+    return add_noise(render(coverage, blur))
 
 
 def gradient_image() -> np.ndarray:
@@ -87,16 +116,18 @@ def main():
     cv2.imwrite(str(OUT / "edge_vertical.png"), edge_image(0, 150.3))
     gt["edge_vertical"] = {"polarity": "dark_to_light", "edge_x": 150.3, "angle_deg": 0}
 
-    cv2.imwrite(str(OUT / "edge_slanted.png"), edge_image(5, 160.0))
-    gt["edge_slanted"] = {"polarity": "dark_to_light", "edge_x_at_center_row": 160.0, "angle_deg": 5,
-                          "note": "slanted-edge 5°, cũng dùng cho MTF/SFR sau này"}
+    cv2.imwrite(str(OUT / "edge_slanted.png"), slanted_edge_image(5, 160.0))
+    gt["edge_slanted"] = {"polarity": "dark_to_light", "edge_x_at_center_row": 160.0, "center_row": H / 2,
+                          "angle_deg": 5, "roi_angle_deg": -5, "blur_sigma": 1.0,
+                          "note": "slanted-edge 5° (đi xuống lệch sang phải), cũng dùng cho MTF/SFR sau này. "
+                                  "RotatedRectROI(160, 120, ..., angle_deg=-5) quét vuông góc cạnh."}
 
     img, blobs = blobs_image()
     cv2.imwrite(str(OUT / "blobs.png"), img)
     gt["blobs"] = blobs
 
     cv2.imwrite(str(OUT / "circle.png"), circle_image())
-    gt["circle"] = {"cx": 160.25, "cy": 120.75, "r": 70.5}
+    gt["circle"] = {"cx": 160.25, "cy": 120.75, "r": 70.5, "blur_sigma": 1.0}
 
     cv2.imwrite(str(OUT / "gradient.png"), gradient_image())
     gt["gradient"] = {"left": 30, "right": 220}

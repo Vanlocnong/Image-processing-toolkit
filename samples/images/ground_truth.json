@@ -14,8 +14,11 @@
   "edge_slanted": {
     "polarity": "dark_to_light",
     "edge_x_at_center_row": 160.0,
+    "center_row": 120.0,
     "angle_deg": 5,
-    "note": "slanted-edge 5°, cũng dùng cho MTF/SFR sau này"
+    "roi_angle_deg": -5,
+    "blur_sigma": 1.0,
+    "note": "slanted-edge 5° (đi xuống lệch sang phải), cũng dùng cho MTF/SFR sau này. RotatedRectROI(160, 120, ..., angle_deg=-5) quét vuông góc cạnh."
   },
   "blobs": [
     {
@@ -51,7 +54,8 @@
   "circle": {
     "cx": 160.25,
     "cy": 120.75,
-    "r": 70.5
+    "r": 70.5,
+    "blur_sigma": 1.0
   },
   "gradient": {
     "left": 30,
