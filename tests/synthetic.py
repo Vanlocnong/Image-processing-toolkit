@@ -48,3 +48,65 @@ def make_bars(bars: list[tuple[float, float]], width=320, height=240, blur=1.0, 
     """Các thanh sáng dọc (trái, phải) trên nền tối."""
     light = sum(_right_of(a, width, blur) - _right_of(b, width, blur) for a, b in bars)
     return _finish(light, height, noise, seed, dtype)
+
+
+# --- Cạnh / thanh nghiêng góc bất kỳ ---------------------------------------------------------
+#
+# Cạnh nghiêng không có công thức tích phân pixel gọn như cạnh dọc, nên làm số theo đúng thứ tự vật lý:
+#   1. vẽ cảnh sắc nét trên lưới mịn gấp ss lần (pixel con bị cạnh cắt lấy theo tỉ lệ diện tích)
+#   2. làm mờ PSF ở chính lưới mịn đó (σ = blur·ss pixel con)   ← mờ trước, như ống kính
+#   3. gộp mỗi khối ss×ss thành 1 pixel (lấy trung bình)          ← rồi mới tích phân pixel
+# Kiểm tra trong test: với góc 0 kết quả khớp công thức chính xác của make_edge tới < 0.02 mức xám.
+
+SS = 8
+
+
+def _render(coverage_fn, width: int, height: int, blur: float, ss: int = SS) -> np.ndarray:
+    """coverage_fn(x, y, ss) → phần sáng (0..1) của pixel con tâm (x, y), tọa độ pixel gốc."""
+    import cv2  # chỉ cần ở đây; giữ phần trên của file chạy được không có OpenCV
+
+    yy, xx = np.mgrid[0:height * ss, 0:width * ss].astype(np.float64)
+    fine = coverage_fn((xx + 0.5) / ss - 0.5, (yy + 0.5) / ss - 0.5, ss)
+    if blur > 0:
+        fine = cv2.GaussianBlur(fine, (0, 0), blur * ss, borderType=cv2.BORDER_REPLICATE)
+    return fine.reshape(height, ss, width, ss).mean(axis=(1, 3))
+
+
+def _band(d: np.ndarray, a: float, b: float, ss: int) -> np.ndarray:
+    """Phần pixel con nằm trong dải a ≤ d ≤ b (d = khoảng cách có dấu, đơn vị px).
+
+    Coi cạnh cắt pixel con như một dốc tuyến tính rộng 1/ss px: đúng tuyệt đối với cạnh song song
+    trục, gần đúng (sai ≪ 1/ss²) với cạnh nghiêng, và sai số này bị bước làm mờ xóa gần hết.
+    """
+    return np.clip((d - a) * ss + 0.5, 0, 1) - np.clip((d - b) * ss + 0.5, 0, 1)
+
+
+def make_slanted_bars(bars: list[tuple[float, float]], angle_deg: float, center=None, width=320, height=240,
+                      blur=1.0, noise=3.0, seed=0, dtype=np.uint8) -> np.ndarray:
+    """Các thanh sáng nghiêng trên nền tối.
+
+    Đo dọc pháp tuyến n = (cos a, sin a), cùng quy ước góc với RotatedRectROI: d = (P − center)·n.
+    Mỗi thanh (a, b) là dải a ≤ d ≤ b. Vì vậy RotatedRectROI(center, ..., angle_deg) quét đúng theo n
+    và cạnh nằm ở pos = a và pos = b.
+    """
+    cx, cy = center if center is not None else ((width - 1) / 2, (height - 1) / 2)
+    t = np.deg2rad(angle_deg)
+
+    def coverage(x, y, ss):
+        d = (x - cx) * np.cos(t) + (y - cy) * np.sin(t)
+        return sum(_band(d, a, b, ss) for a, b in bars)
+    return _finish_2d(_render(coverage, width, height, blur), noise, seed, dtype)
+
+
+def make_slanted_edge(angle_deg: float, offset=0.0, center=None, **kw) -> np.ndarray:
+    """Cạnh tối→sáng nghiêng: sáng ở phía d > offset (theo pháp tuyến n như make_slanted_bars)."""
+    return make_slanted_bars([(offset, 1e6)], angle_deg, center, **kw)
+
+
+def _finish_2d(light: np.ndarray, noise: float, seed: int, dtype) -> np.ndarray:
+    img = DARK + (LIGHT - DARK) * light
+    if noise > 0:
+        img = img + np.random.default_rng(seed).normal(0, noise, img.shape)
+    if dtype == np.uint16:
+        img = img * 256
+    return np.clip(np.rint(img), 0, np.iinfo(dtype).max).astype(dtype)
