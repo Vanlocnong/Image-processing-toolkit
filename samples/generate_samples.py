@@ -103,6 +103,16 @@ def circle_image(cx=160.25, cy=120.75, r=70.5, blur=1.0) -> np.ndarray:
     return add_noise(render(coverage, blur))
 
 
+def slanted_bar_image(angle_deg: float, center_x: float, width: float, blur: float = 1.0) -> np.ndarray:
+    """Thanh sáng rộng `width` trên nền tối, nghiêng như slanted_edge_image, tâm thanh đi qua (center_x, H/2)."""
+    t = np.deg2rad(angle_deg)
+
+    def coverage(x, y, ss):
+        d = (x - center_x) * np.cos(t) - (y - H / 2) * np.sin(t)
+        return np.clip((d + width / 2) * ss + 0.5, 0, 1) - np.clip((d - width / 2) * ss + 0.5, 0, 1)
+    return add_noise(render(coverage, blur))
+
+
 def gradient_image() -> np.ndarray:
     """Ánh sáng không đều: sáng dần từ trái sang phải, dùng test Histogram/threshold."""
     ramp = np.tile(np.linspace(30, 220, W), (H, 1))
@@ -131,6 +141,12 @@ def main():
 
     cv2.imwrite(str(OUT / "gradient.png"), gradient_image())
     gt["gradient"] = {"left": 30, "right": 220}
+
+    # Thêm ở buổi 4, đặt cuối để không đổi chuỗi nhiễu ngẫu nhiên (RNG) của các ảnh cũ.
+    cv2.imwrite(str(OUT / "bar_slanted.png"), slanted_bar_image(5, 160.0, 80.3))
+    gt["bar_slanted"] = {"polarity": "dark_to_light", "center_x_at_center_row": 160.0, "center_row": H / 2,
+                         "width": 80.3, "angle_deg": 5, "roi_angle_deg": -5, "blur_sigma": 1.0,
+                         "note": "Thanh sáng nghiêng 5° để thử Caliper mode=pair trong viewer."}
 
     (OUT / "ground_truth.json").write_text(json.dumps(gt, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"Đã tạo {len(list(OUT.glob('*.png')))} ảnh trong {OUT}")

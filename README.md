@@ -12,7 +12,7 @@ Bộ tool xử lý ảnh xám kiểu Cognex VisionPro, tự viết bằng Python
 
 Các tool được nối bằng Pipeline/Job cấu hình JSON, sau này có GUI vẽ ROI.
 
-**Trạng thái:** Giai đoạn 1 đang làm. Có lớp nền `ROI` (gồm `RotatedRectROI`), `Tool`, `HistogramTool`, `CaliperTool` (dò nhiều cạnh subpixel, đo bề rộng cặp cạnh, quét theo hướng bất kỳ), bộ ảnh mẫu tổng hợp và 68 test.
+**Trạng thái:** Giai đoạn 1 đang làm. Có lớp nền `ROI` (gồm `RotatedRectROI`), `Tool`, `HistogramTool`, `CaliperTool` (dò nhiều cạnh subpixel, đo bề rộng cặp cạnh, quét theo hướng bất kỳ), viewer PySide6 (vẽ ROI bằng chuột, chạy Tool, xem overlay), bộ ảnh mẫu tổng hợp và 91 test.
 
 ## Cài đặt (Windows, PowerShell)
 
@@ -20,7 +20,7 @@ Các tool được nối bằng Pipeline/Job cấu hình JSON, sau này có GUI 
 cd D:\4.project\VisionToolkit
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-pip install -e ".[dev]"
+pip install -e ".[dev,gui]"   # gui = PySide6-Essentials cho viewer
 ```
 
 ## Lệnh thường dùng
@@ -30,6 +30,7 @@ python samples\generate_samples.py   # tạo ảnh mẫu tổng hợp vào sampl
 pytest -v                             # chạy test
 python scripts\caliper_demo.py        # đo thử bằng Caliper, lưu overlay + đồ thị vào output\caliper
 python scripts\caliper_rotated_demo.py  # Caliper với ROI xoay trên thanh nghiêng 5°, lưu vào output\caliper_rotated
+python -m vision_toolkit.gui.viewer samples\images\bar_slanted.png   # mở viewer (hoặc gõ: vision-viewer)
 ```
 
 ## Khái niệm cốt lõi
@@ -88,6 +89,39 @@ vượt 0.05 px. Đây là lý do cần Fixture (Giai đoạn 4) để xoay ROI 
 
 ![ROI thẳng trục và ROI xoay trên thanh nghiêng 5°](docs/images/caliper_rotated_compare.png)
 
+## Viewer
+
+```powershell
+cd D:\4.project\VisionToolkit
+.\.venv\Scripts\Activate.ps1
+python -m vision_toolkit.gui.viewer samples\images\bar_slanted.png
+```
+
+| Thao tác | Cách làm |
+|---|---|
+| Mở ảnh | Ctrl+O, menu File → Ảnh mẫu, hoặc kéo thả file vào cửa sổ (8/16 bit, ảnh màu tự đổi sang xám) |
+| Zoom / kéo ảnh | lăn chuột (zoom quanh con trỏ) · giữ chuột giữa hoặc chuột phải để kéo · F vừa cửa sổ · 1 = 100 % · 8 = ×8 |
+| Vẽ ROI thẳng | chọn Loại = Rect, kéo chuột trái từ góc này sang góc kia; biên tự bắt vào ranh giới pixel |
+| Vẽ ROI xoay | chọn Loại = RotatedRect, kéo chuột trái **cắt ngang cạnh, theo chiều muốn quét** (đó là trục u) |
+| Sửa ROI | kéo thân để dời, 8 tay nắm vuông để đổi cỡ (cạnh đối diện đứng yên), tay nắm tròn để xoay, hoặc gõ số |
+| Chạy | F5 / nút Run. Mặc định tự chạy lại mỗi khi sửa ROI hoặc tham số |
+
+Kết quả: cạnh tối→sáng xanh lá, sáng→tối đỏ, bề rộng vàng, khung ROI Tool đã dùng màu cam.
+Ở zoom ≥ 8× có lưới ranh giới pixel để thấy vị trí subpixel. Thanh dưới cùng hiện x, y và mức xám dưới con trỏ.
+
+Thiết kế: viewer không chứa thuật toán. Nó dựng Tool từ `gui/tool_registry.py`, gọi `tool.run(image, roi)`,
+rồi vẽ `ToolResult.graphics` (nét vector, tọa độ ảnh). Ảnh đặt lệch (−0.5, −0.5) trong scene để tọa độ scene
+trùng tọa độ ảnh (tâm pixel là số nguyên). Hình học ROI khi kéo chuột nằm ở `gui/roi_edit.py`, thuần Python.
+Thêm Tool vào viewer = thêm một `ToolSpec` trong `tool_registry.py`.
+
+![Sơ đồ viewer](docs/images/viewer_concept.png)
+
+![Viewer đo thanh nghiêng 5° bằng ROI xoay](docs/images/viewer_pair_rotated.png)
+
+## Thử thách
+
+`exercises/` chứa bài tập tìm bug, mỗi buổi 1–2 bài, tách khỏi code chính. Xem `exercises/README.md`.
+
 ## Ảnh mẫu (samples/images)
 
 | File | Nội dung | Đáp án |
@@ -97,5 +131,6 @@ vượt 0.05 px. Đây là lý do cần Fixture (Giai đoạn 4) để xoay ROI 
 | blobs.png | 3 hình tròn + 1 chữ nhật | tâm, diện tích |
 | circle.png | hình tròn | tâm (160.25, 120.75), r = 70.5 |
 | gradient.png | ánh sáng không đều | 30 → 220 |
+| bar_slanted.png | thanh sáng nghiêng 5° | rộng 80.3 px, tâm x = 160 tại hàng y = 120 |
 
 Đáp án đầy đủ trong `samples/images/ground_truth.json`.
