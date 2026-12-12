@@ -13,6 +13,10 @@ dependencies = [
 # Chưa cần ở Ngày 1; cài khi cần: pip install --pre scikit-image
 extra = ["scikit-image>=0.25"]
 dev = ["pytest>=8", "matplotlib>=3.10"]  # matplotlib: đồ thị trong scripts/
+gui = ["PySide6-Essentials>=6.10"]       # viewer; bản Essentials đủ dùng, nhẹ hơn PySide6 đầy đủ
+
+[project.scripts]
+vision-viewer = "vision_toolkit.gui.viewer:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,0 +1,22 @@
+# Thử thách (bài tập tìm bug)
+
+Mỗi buổi có 1–2 bài tập nhỏ: một đoạn code **cố ý có lỗi**, tách riêng trong `exercises/`.
+Code chính trong `vision_toolkit/` và kết quả đo trong slide luôn là bản đúng, không có bug giấu.
+
+Mỗi bài gồm:
+
+- `README.md`: triệu chứng (như khi gặp ngoài đời) và gợi ý theo 3 tầng, mở dần khi bí.
+- một file `.py` chứa bug, là chỗ bạn sửa.
+- một file `test_*.py`: đỏ khi còn bug, xanh khi sửa đúng.
+
+`pytest` thường (chạy thư mục `tests/`) không chạy các bài này, nên test bài tập đỏ không làm đỏ cả dự án.
+
+Chạy một bài (PowerShell):
+
+```powershell
+cd D:\4.project\VisionToolkit
+.\.venv\Scripts\Activate.ps1
+python -m pytest exercises\buoi4\bt1_anh_xo_nghieng -q
+```
+
+Quy ước: tự tìm trước, bí thì hỏi. Lời giải và nguyên nhân gốc được ghi vào slide của buổi đó sau khi bạn làm xong.
