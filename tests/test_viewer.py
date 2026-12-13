@@ -143,3 +143,21 @@ def test_histogram_without_roi_uses_whole_image(win, app):
     win.tool_combo.setCurrentText("Histogram")
     r = win.run_tool()
     assert r["mean"] == pytest.approx(img.mean())
+
+
+def test_linefinder_in_viewer(win, app):
+    """ToolSpec LineFinder: viewer dựng tool, chạy trên ROI xoay, kết quả trùng gọi trực tiếp, có mũi tên quét."""
+    from tests.synthetic import make_slanted_edge
+    from vision_toolkit.tools import LineFinderTool
+    img = make_slanted_edge(-5, center=(160, 120))
+    win.set_image(img)
+    win.tool_combo.setCurrentText("LineFinder")
+    assert win.view.scan_axis == "x"
+    roi = RotatedRectROI(160, 120, 60, 200, -5)
+    win.view.set_roi(re_.RoiShape.from_roi(roi))
+    app.processEvents()
+    r = win.last_result
+    direct = LineFinderTool().run(img, roi)
+    assert r.success and r["angle_deg"] == pytest.approx(direct["angle_deg"], abs=1e-12)
+    assert r["angle_deg"] == pytest.approx(85, abs=0.05)
+    assert win.table.rowCount() == 10 and "góc" in win.summary.text()

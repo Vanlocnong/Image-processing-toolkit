@@ -329,7 +329,7 @@ class MainWindow(QMainWindow):
 
     def _update_scan_axis(self):
         params = self.form.values() if self.form else {}
-        self.view.scan_axis = params.get("direction")
+        self.view.scan_axis = params.get("direction", self.spec().scan_axis)
         self.view.viewport().update()
 
     def _params_changed(self, *_):

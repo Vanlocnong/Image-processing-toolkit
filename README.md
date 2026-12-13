@@ -12,7 +12,7 @@ Bộ tool xử lý ảnh xám kiểu Cognex VisionPro, tự viết bằng Python
 
 Các tool được nối bằng Pipeline/Job cấu hình JSON, sau này có GUI vẽ ROI.
 
-**Trạng thái:** Giai đoạn 1 đang làm. Có lớp nền `ROI` (gồm `RotatedRectROI`), `Tool`, `HistogramTool`, `CaliperTool` (dò nhiều cạnh subpixel, đo bề rộng cặp cạnh, quét theo hướng bất kỳ), viewer PySide6 (vẽ ROI bằng chuột, chạy Tool, xem overlay), bộ ảnh mẫu tổng hợp và 91 test.
+**Trạng thái:** Giai đoạn 1 đang làm. Có lớp nền `ROI` (gồm `RotatedRectROI`), `Tool`, `HistogramTool`, `CaliperTool` (dò nhiều cạnh subpixel, đo bề rộng cặp cạnh, quét theo hướng bất kỳ), `LineFinderTool` và `CircleFinderTool` (N caliper + fit TLS / tròn hình học, RANSAC loại ngoại lai), `AnnulusROI`, viewer PySide6 (vẽ ROI bằng chuột, chạy Tool, xem overlay), bộ ảnh mẫu tổng hợp và 136 test.
 
 ## Cài đặt (Windows, PowerShell)
 
@@ -30,12 +30,13 @@ python samples\generate_samples.py   # tạo ảnh mẫu tổng hợp vào sampl
 pytest -v                             # chạy test
 python scripts\caliper_demo.py        # đo thử bằng Caliper, lưu overlay + đồ thị vào output\caliper
 python scripts\caliper_rotated_demo.py  # Caliper với ROI xoay trên thanh nghiêng 5°, lưu vào output\caliper_rotated
+python scripts\finder_demo.py         # LineFinder + CircleFinder (LSQ vs RANSAC), lưu vào output\finder
 python -m vision_toolkit.gui.viewer samples\images\bar_slanted.png   # mở viewer (hoặc gõ: vision-viewer)
 ```
 
 ## Khái niệm cốt lõi
 
-- **ROI**: vùng ảnh cần xử lý (`RectROI`, `RotatedRectROI`, `CircleROI`; sau thêm annulus, polygon).
+- **ROI**: vùng ảnh cần xử lý (`RectROI`, `RotatedRectROI`, `CircleROI`, `AnnulusROI`; sau thêm polygon).
 - **Tool**: nhận ảnh xám + ROI + tham số, trả về `ToolResult` (giá trị đo, pass/fail, tọa độ, overlay).
 - **Pipeline**: chuỗi Tool chạy tuần tự (Giai đoạn 4).
 - **Fixture**: hệ tọa độ bám theo vật, bù lệch vị trí (Giai đoạn 4).
@@ -134,3 +135,33 @@ Thêm Tool vào viewer = thêm một `ToolSpec` trong `tool_registry.py`.
 | bar_slanted.png | thanh sáng nghiêng 5° | rộng 80.3 px, tâm x = 160 tại hàng y = 120 |
 
 Đáp án đầy đủ trong `samples/images/ground_truth.json`.
+
+### LineFinder và CircleFinder (buổi 5)
+
+Một caliper đo một điểm. Finder đặt N caliper nhỏ dọc hình học kỳ vọng (gọi lại `CaliperTool`), rồi fit
+mô hình qua N điểm: nhiễu giảm theo 1/√N, đo được góc / tâm / bán kính, và điểm hỏng (bụi, ba-via) bị RANSAC loại.
+
+| Bước | Đường thẳng | Đường tròn |
+|---|---|---|
+| ROI | `RotatedRectROI` (u = hướng quét, caliper xếp dọc v) | `AnnulusROI(cx, cy, r_inner, r_outer, start_deg, span_deg)` |
+| Fit | TLS / PCA (khoảng cách vuông góc, đúng ở mọi góc) | Kåsa (tuyến tính, khởi tạo) → Gauss-Newton (khoảng cách hình học) |
+| Ngoại lai | RANSAC 2 điểm, `inlier_tol` 0.5 px, seed cố định | RANSAC 3 điểm, như bên trái |
+| Kết quả | `point`, `angle_deg` ∈ (−90°, 90°], `direction`, `rms` | `cx`, `cy`, `r`, `rms`, `arc_deg` |
+
+```python
+from vision_toolkit.core import AnnulusROI, RotatedRectROI
+from vision_toolkit.io.image_source import load_gray
+from vision_toolkit.tools import CircleFinderTool, LineFinderTool
+
+line = LineFinderTool().run(load_gray("samples/images/edge_slanted.png"), RotatedRectROI(160, 120, 60, 200, -5))
+print(line["angle_deg"], line["point"])          # 84.983°, (159.991, 120.001): đúng 85°, (160, 120)
+
+circ = CircleFinderTool().run(load_gray("samples/images/circle_defect.png"), AnnulusROI(160, 120, 55, 90))
+print(circ["cx"], circ["cy"], circ["r"], circ["n_used"])   # 160.250, 120.752, 70.469, 21 (loại 3 điểm lỗi)
+```
+
+Góc đường thẳng đo từ trục +x, cùng chiều quay với ROI xoay; đường đứng là 90° nhưng có thể báo −89.99°
+(chỗ nối của khoảng), nên so hai góc bằng `line_angle_diff`. Không dùng Hough trong Finder: độ chính xác
+bị chặn bởi kích thước bin, trong khi Finder đã biết vùng tìm.
+
+![CircleFinder: LSQ thường vs RANSAC trên circle_defect.png](docs/images/finder_circle_ransac.png)

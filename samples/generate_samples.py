@@ -113,6 +113,37 @@ def slanted_bar_image(angle_deg: float, center_x: float, width: float, blur: flo
     return add_noise(render(coverage, blur))
 
 
+CIRCLE_DEFECTS = [
+    # góc (độ, cùng quy ước RotatedRectROI), loại, bán kính vết (px). Đặt đúng giữa cung của caliper
+    # thứ 3, 12, 20 khi CircleFinder dùng 24 caliper (θk = (k + 0.5)·15°).
+    {"angle_deg": 52.5, "kind": "dust", "size": 6.0},     # bụi tối đè lên biên: caliper thấy cạnh sớm ~6 px
+    {"angle_deg": 187.5, "kind": "dust", "size": 6.0},
+    {"angle_deg": 307.5, "kind": "burr", "size": 8.0},    # ba-via sáng lồi ra ngoài: cạnh muộn ~8 px
+]
+
+
+def circle_defect_image(cx=160.25, cy=120.75, r=70.5, blur=1.0, defects=CIRCLE_DEFECTS) -> np.ndarray:
+    """Cùng vòng tròn với circle.png, thêm 2 vết bụi tối nằm đè lên biên và 1 ba-via sáng lồi ra ngoài.
+
+    Dùng để chứng minh vì sao CircleFinder cần RANSAC: 3 caliper rơi vào lỗi cho điểm sai vài px,
+    LSQ thường bị kéo lệch tâm, RANSAC loại đúng 3 điểm đó."""
+    def coverage(x, y, ss):
+        d = r - np.hypot(x - cx, y - cy)
+        light = np.clip(d * ss + 0.5, 0, 1)
+        for f in defects:
+            a = np.deg2rad(f["angle_deg"])
+            if f["kind"] == "dust":         # đĩa tối tâm nằm trên biên
+                fx, fy = cx + r * np.cos(a), cy + r * np.sin(a)
+                dd = f["size"] - np.hypot(x - fx, y - fy)
+                light = light * (1 - np.clip(dd * ss + 0.5, 0, 1))
+            else:                           # đĩa sáng tâm nằm ngoài biên một nửa kích thước
+                fx, fy = cx + (r + f["size"] / 2) * np.cos(a), cy + (r + f["size"] / 2) * np.sin(a)
+                dd = f["size"] - np.hypot(x - fx, y - fy) * 1.0
+                light = np.maximum(light, np.clip(dd * ss + 0.5, 0, 1))
+        return light
+    return add_noise(render(coverage, blur))
+
+
 def gradient_image() -> np.ndarray:
     """Ánh sáng không đều: sáng dần từ trái sang phải, dùng test Histogram/threshold."""
     ramp = np.tile(np.linspace(30, 220, W), (H, 1))
@@ -147,6 +178,12 @@ def main():
     gt["bar_slanted"] = {"polarity": "dark_to_light", "center_x_at_center_row": 160.0, "center_row": H / 2,
                          "width": 80.3, "angle_deg": 5, "roi_angle_deg": -5, "blur_sigma": 1.0,
                          "note": "Thanh sáng nghiêng 5° để thử Caliper mode=pair trong viewer."}
+
+    # Thêm ở buổi 5, cũng đặt cuối vì cùng lý do.
+    cv2.imwrite(str(OUT / "circle_defect.png"), circle_defect_image())
+    gt["circle_defect"] = {"cx": 160.25, "cy": 120.75, "r": 70.5, "blur_sigma": 1.0, "defects": CIRCLE_DEFECTS,
+                           "note": "Như circle.png + 2 vết bụi tối trên biên + 1 ba-via sáng. Thử CircleFinder "
+                                   "AnnulusROI(160, 120, 55, 90), 24 caliper: RANSAC phải loại đúng 3 điểm."}
 
     (OUT / "ground_truth.json").write_text(json.dumps(gt, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"Đã tạo {len(list(OUT.glob('*.png')))} ảnh trong {OUT}")

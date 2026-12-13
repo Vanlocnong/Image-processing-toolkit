@@ -11,6 +11,7 @@ from typing import Any, Callable
 
 from ..core.tool import Tool, ToolResult
 from ..tools.caliper import DARK_TO_LIGHT, LIGHT_TO_DARK, CaliperTool
+from ..tools.circle_line_fit import LineFinderTool
 from ..tools.histogram import HistogramTool
 
 
@@ -44,6 +45,7 @@ class ToolSpec:
     table: Callable[[ToolResult], tuple[list[str], list[list]]] = lambda r: ([], [])
     summary: Callable[[ToolResult], str] = lambda r: ""
     description: str = ""
+    scan_axis: str | None = None      # mũi tên chiều quét cố định trên ROI ("x" = trục u); None = theo tham số direction
 
     def defaults(self) -> dict:
         return {p.name: p.default for p in self.params}
@@ -113,4 +115,52 @@ HISTOGRAM = ToolSpec(
     params=[Param("bins", "Số bin", "int", 256, minimum=2, maximum=65536)],
 )
 
-TOOLS: dict[str, ToolSpec] = {s.name: s for s in (CALIPER, HISTOGRAM)}
+# --- LineFinder (buổi 5) ---
+
+def _linefinder_table(r: ToolResult):
+    cols = ["caliper", "x", "y", "residual", "dùng", "contrast"]
+    rows = []
+    for k, p in enumerate(r.values.get("points", [])):
+        if p is None:
+            rows.append([k, "—", "—", "—", "không thấy cạnh", "—"])
+        else:
+            res = "—" if p["residual"] is None else f"{p['residual']:+.3f}"
+            rows.append([k, f"{p['x']:.3f}", f"{p['y']:.3f}", res, "inlier" if p["inlier"] else "× ngoại lai",
+                         f"{p['contrast']:.1f}"])
+    return cols, rows
+
+
+def _linefinder_summary(r: ToolResult) -> str:
+    v = r.values
+    if "angle_deg" not in v:
+        return ""
+    x, y = v["point"]
+    return (f"góc = {v['angle_deg']:.3f}°   ·   điểm ({x:.3f}, {y:.3f})   ·   rms = {v['rms']:.3f} px   ·   "
+            f"dùng {v['n_used']}/{v['n_found']} điểm ({v['n_calipers']} caliper)")
+
+
+LINE_FINDER = ToolSpec(
+    name="LineFinder",
+    factory=LineFinderTool,
+    roi_kinds=("rect", "rotated"),
+    table=_linefinder_table,
+    summary=_linefinder_summary,
+    scan_axis="x",
+    description="Tìm đường thẳng: N caliper xếp dọc ROI, mỗi caliper quét theo trục u (mũi tên), "
+                "fit TLS + RANSAC. ROI xoay: kéo chuột cắt ngang cạnh.",
+    params=[
+        Param("n_calipers", "Số caliper", "int", 10, minimum=2, maximum=500),
+        Param("caliper_width", "Bề dày caliper (px)", "float", 5.0, minimum=1, maximum=1000, step=1, decimals=1,
+              tooltip="Số hàng lấy trung bình trong mỗi caliper"),
+        Param("polarity", "Polarity", "choice", "any", choices=("any", DARK_TO_LIGHT, LIGHT_TO_DARK)),
+        Param("edge_pick", "Chọn cạnh", "choice", "strongest", choices=("strongest", "first"),
+              tooltip="strongest: tương phản lớn nhất · first: gặp đầu tiên theo chiều quét"),
+        Param("outliers", "Loại ngoại lai", "choice", "ransac", choices=("ransac", "none")),
+        Param("inlier_tol", "Ngưỡng inlier (px)", "float", 0.5, minimum=0.01, maximum=100, step=0.1, decimals=2),
+        Param("filter_sigma", "Lọc Gauss σ (px)", "float", 1.0, minimum=0, maximum=10, step=0.1, decimals=2),
+        Param("contrast_threshold", "Ngưỡng tương phản", "float", 10.0, minimum=0, maximum=65535, step=1,
+              decimals=1),
+    ],
+)
+
+TOOLS: dict[str, ToolSpec] = {s.name: s for s in (CALIPER, LINE_FINDER, HISTOGRAM)}

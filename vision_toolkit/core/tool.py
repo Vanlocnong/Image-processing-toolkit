@@ -28,7 +28,8 @@ class Graphic:
     Khác `overlay` (ảnh raster đã vẽ sẵn): GUI tự vẽ Graphic lên trên ảnh nên phóng to 20× vẫn nét,
     thấy rõ vị trí subpixel. Giống "graphics" mà mỗi tool VisionPro trả về.
 
-    kind    "polyline" (nối các điểm), "polygon" (polyline khép kín), "cross" (dấu + tại từng điểm)
+    kind    "polyline" (nối các điểm), "polygon" (polyline khép kín), "cross" (dấu + tại từng điểm),
+            "xmark" (dấu × tại từng điểm: Finder dùng cho điểm ngoại lai, buổi 5)
     points  danh sách (x, y)
     color   (R, G, B)
     label   chữ ghi chú cạnh điểm đầu, có thể rỗng
@@ -108,4 +109,9 @@ def draw_graphics(image: np.ndarray, graphics: list[Graphic]) -> np.ndarray:
             for x, y in pts:
                 cv2.line(out, (x - r, y), (x + r, y), bgr, 1, cv2.LINE_AA, shift)
                 cv2.line(out, (x, y - r), (x, y + r), bgr, 1, cv2.LINE_AA, shift)
+        elif g.kind == "xmark":
+            r = 3 << shift
+            for x, y in pts:
+                cv2.line(out, (x - r, y - r), (x + r, y + r), bgr, 1, cv2.LINE_AA, shift)
+                cv2.line(out, (x - r, y + r), (x + r, y - r), bgr, 1, cv2.LINE_AA, shift)
     return out

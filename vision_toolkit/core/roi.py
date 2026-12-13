@@ -1,7 +1,7 @@
 """ROI (Region of Interest) — vùng ảnh mà một Tool sẽ xử lý.
 
-Có 3 loại: RectROI (chữ nhật thẳng trục), RotatedRectROI (chữ nhật xoay, buổi 3) và CircleROI.
-Annulus, polygon sẽ thêm ở Giai đoạn 3.
+Có 4 loại: RectROI (chữ nhật thẳng trục), RotatedRectROI (chữ nhật xoay, buổi 3), CircleROI và
+AnnulusROI (vành khuyên / cung vành khuyên, buổi 5: vùng tìm của CircleFinder). Polygon sẽ thêm ở Giai đoạn 3.
 
 Quy ước tọa độ: x = cột, y = hàng, gốc (0, 0) ở góc trên-trái ảnh,
 đơn vị pixel. Giống OpenCV.
@@ -171,6 +171,59 @@ class RotatedRectROI(ROI):
         """Ảnh con đã "xoay thẳng": patch[j, i] = ảnh tại điểm lưới (us[i], vs[j]), nội suy song tuyến."""
         _, _, X, Y = self.sample_grid(step)
         return bilinear(image, X, Y)
+
+
+@dataclass(frozen=True)
+class AnnulusROI(ROI):
+    """Vành khuyên tâm (cx, cy) giữa hai bán kính r_inner < r_outer, có thể chỉ là một cung.
+
+    Cung bắt đầu ở start_deg và quét span_deg (0 < span ≤ 360). Góc đo từ trục +x, cùng quy ước với
+    RotatedRectROI: trục y của ảnh hướng xuống nên góc tăng = thuận chiều kim đồng hồ trên màn hình.
+    Ví dụ start_deg = 0, span_deg = 90: cung phần tư từ hướng 3 giờ xuống hướng 6 giờ.
+
+    Vì sao là một ROI chứ không phải tham số của CircleFinder: giữ nguyên tắc "Tool = ảnh + ROI + tham số".
+    Sau này Fixture chỉ cần dịch/xoay ROI theo vật, không cần biết tham số riêng của từng tool.
+    """
+    cx: float
+    cy: float
+    r_inner: float
+    r_outer: float
+    start_deg: float = 0.0
+    span_deg: float = 360.0
+
+    def __post_init__(self):
+        if self.r_inner < 0 or self.r_outer <= self.r_inner:
+            raise ValueError("cần 0 ≤ r_inner < r_outer")
+        if not 0 < self.span_deg <= 360:
+            raise ValueError("span_deg phải trong (0, 360]")
+
+    @property
+    def is_full(self) -> bool:
+        return self.span_deg >= 360
+
+    def outline(self, r: float, n: int | None = None) -> list[tuple[float, float]]:
+        """Các điểm (x, y) trên cung bán kính r, từ start tới start + span (để vẽ)."""
+        n = n or max(int(self.span_deg / 2), 8) + 1
+        t = np.deg2rad(self.start_deg + np.linspace(0, self.span_deg, n))
+        return [(float(self.cx + r * np.cos(a)), float(self.cy + r * np.sin(a))) for a in t]
+
+    def bounding_box(self):
+        # Bao cả vòng ngoài cho đơn giản (cung ngắn thì hơi rộng, không sao: chỉ dùng để cắt ảnh).
+        x0 = int(np.floor(self.cx - self.r_outer))
+        y0 = int(np.floor(self.cy - self.r_outer))
+        x1 = int(np.ceil(self.cx + self.r_outer)) + 1
+        y1 = int(np.ceil(self.cy + self.r_outer)) + 1
+        return x0, y0, x1 - x0, y1 - y0
+
+    def mask(self, shape):
+        H, W = shape[:2]
+        yy, xx = np.ogrid[:H, :W]
+        d2 = (xx - self.cx) ** 2 + (yy - self.cy) ** 2
+        m = (d2 >= self.r_inner ** 2) & (d2 <= self.r_outer ** 2)
+        if not self.is_full:
+            ang = np.degrees(np.arctan2(yy - self.cy, xx - self.cx))
+            m &= np.mod(ang - self.start_deg, 360.0) <= self.span_deg
+        return m
 
 
 def bilinear(image: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
