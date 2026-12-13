@@ -70,5 +70,29 @@
     "roi_angle_deg": -5,
     "blur_sigma": 1.0,
     "note": "Thanh sáng nghiêng 5° để thử Caliper mode=pair trong viewer."
+  },
+  "circle_defect": {
+    "cx": 160.25,
+    "cy": 120.75,
+    "r": 70.5,
+    "blur_sigma": 1.0,
+    "defects": [
+      {
+        "angle_deg": 52.5,
+        "kind": "dust",
+        "size": 6.0
+      },
+      {
+        "angle_deg": 187.5,
+        "kind": "dust",
+        "size": 6.0
+      },
+      {
+        "angle_deg": 307.5,
+        "kind": "burr",
+        "size": 8.0
+      }
+    ],
+    "note": "Như circle.png + 2 vết bụi tối trên biên + 1 ba-via sáng. Thử CircleFinder AnnulusROI(160, 120, 55, 90), 24 caliper: RANSAC phải loại đúng 3 điểm."
   }
 }

@@ -220,6 +220,11 @@ class ImageView(QGraphicsView):
             for p in pts:
                 painter.drawLine(p - QPointF(r, 0), p + QPointF(r, 0))
                 painter.drawLine(p - QPointF(0, r), p + QPointF(0, r))
+        elif g.kind == "xmark":
+            r = self._px(4)
+            for p in pts:
+                painter.drawLine(p - QPointF(r, r), p + QPointF(r, r))
+                painter.drawLine(p - QPointF(r, -r), p + QPointF(r, -r))
         if g.label and pts:
             self._draw_label(painter, pts[0], g.label, color)
 

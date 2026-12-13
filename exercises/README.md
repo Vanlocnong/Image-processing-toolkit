@@ -19,4 +19,13 @@ cd D:\4.project\VisionToolkit
 python -m pytest exercises\buoi4\bt1_anh_xo_nghieng -q
 ```
 
+Danh sách:
+
+| Buổi | Bài | Mức |
+|---|---|---|
+| 4 | `bt1_anh_xo_nghieng`: ảnh xô nghiêng trong viewer | vừa |
+| 4 | `bt2_keo_roi_xoay`: kéo ROI xoay bị lệch | vừa |
+| 5 | `bt1_goc_duong_nhay`: góc đường thẳng nhảy khi vẽ ROI ngược chiều | nhỏ |
+| 5 | `bt2_ransac_chon_it`: RANSAC chỉ giữ vài điểm | vừa |
+
 Quy ước: tự tìm trước, bí thì hỏi. Lời giải và nguyên nhân gốc được ghi vào slide của buổi đó sau khi bạn làm xong.
