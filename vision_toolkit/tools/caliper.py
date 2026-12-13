@@ -26,7 +26,7 @@ import cv2
 import numpy as np
 
 from ..core.roi import ROI, RectROI, RotatedRectROI
-from ..core.tool import Tool, ToolResult
+from ..core.tool import Graphic, Tool, ToolResult, draw_graphics
 
 DARK_TO_LIGHT = "dark_to_light"
 LIGHT_TO_DARK = "light_to_dark"
@@ -196,11 +196,13 @@ class CaliperTool(Tool):
         for e in edges:
             e["x"], e["y"] = to_xy(e["pos"], mid)
         points = [(e["x"], e["y"]) for e in edges]
+        graphics = self._graphics(outline, to_xy, across, edges, width)
         return ToolResult(
             self.name,
             values={"edges": edges, "width": width, "profile": profile, "gradient": g, "origin": origin},
             points=points,
-            overlay=self._draw(image, outline, to_xy, across, edges, width),
+            overlay=draw_graphics(image, graphics),
+            graphics=graphics,
             message=message,
         )
 
@@ -238,25 +240,16 @@ class CaliperTool(Tool):
 
         raise TypeError(f"Caliper cần RectROI hoặc RotatedRectROI, nhận được {type(roi).__name__}")
 
-    def _draw(self, image, outline, to_xy, across, edges, width) -> np.ndarray:
-        """Ảnh BGR: ROI màu cam, cạnh tối→sáng xanh lá, sáng→tối đỏ, bề rộng vàng."""
-        gray = image if image.dtype == np.uint8 else cv2.normalize(
-            image, None, 0, 255, cv2.NORM_MINMAX, dtype=cv2.CV_8U)
-        out = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
-        shift = 4  # OpenCV nhận tọa độ nguyên; nhân 2^4 để vẽ được vị trí lẻ 1/16 px
-
-        def fix(pt):
-            return tuple(int(round(c * (1 << shift))) for c in pt)
-
-        def line(p, q, color):
-            cv2.line(out, fix(p), fix(q), color, 1, cv2.LINE_AA, shift)
-
-        cv2.polylines(out, [np.array([fix(c) for c in outline], np.int32)], True, (59, 169, 242), 1,
-                      cv2.LINE_AA, shift)
-        for e in edges:
-            color = (80, 200, 60) if e["polarity"] == DARK_TO_LIGHT else (60, 60, 230)
-            line(to_xy(e["pos"], across[0]), to_xy(e["pos"], across[1]), color)
+    @staticmethod
+    def _graphics(outline, to_xy, across, edges, width) -> list[Graphic]:
+        """Nét vẽ kết quả: ROI màu cam, cạnh tối→sáng xanh lá, sáng→tối đỏ, bề rộng vàng."""
+        out = [Graphic("polygon", [tuple(map(float, c)) for c in outline], (242, 169, 59))]
+        for k, e in enumerate(edges):
+            color = (60, 200, 80) if e["polarity"] == DARK_TO_LIGHT else (230, 60, 60)
+            out.append(Graphic("polyline", [to_xy(e["pos"], across[0]), to_xy(e["pos"], across[1])],
+                               color, label=f"{k}: {e['pos']:.3f}"))
         if width is not None:
             mid = (across[0] + across[1]) / 2
-            line(to_xy(edges[0]["pos"], mid), to_xy(edges[1]["pos"], mid), (0, 220, 255))
+            out.append(Graphic("polyline", [to_xy(edges[0]["pos"], mid), to_xy(edges[1]["pos"], mid)],
+                               (255, 220, 0), label=f"W = {width:.3f}"))
         return out

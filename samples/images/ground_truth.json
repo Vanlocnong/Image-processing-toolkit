@@ -60,5 +60,15 @@
   "gradient": {
     "left": 30,
     "right": 220
+  },
+  "bar_slanted": {
+    "polarity": "dark_to_light",
+    "center_x_at_center_row": 160.0,
+    "center_row": 120.0,
+    "width": 80.3,
+    "angle_deg": 5,
+    "roi_angle_deg": -5,
+    "blur_sigma": 1.0,
+    "note": "Thanh sáng nghiêng 5° để thử Caliper mode=pair trong viewer."
   }
 }

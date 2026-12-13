@@ -1,0 +1,435 @@
+"""Viewer tối giản: mở ảnh, vẽ ROI bằng chuột, chọn Tool, bấm Run, xem overlay + kết quả.
+
+Chạy:
+    python -m vision_toolkit.gui.viewer [đường_dẫn_ảnh]
+
+Luồng dữ liệu (viewer KHÔNG chứa thuật toán):
+
+    chuột ──▶ ImageView ──RoiShape──▶ MainWindow ──roi.to_roi()──▶ ROI của core
+                                          │
+                         ToolSpec.create(params) ──▶ Tool.run(image, roi) ──▶ ToolResult
+                                          │
+              ◀── vẽ result.graphics ── ImageView     bảng/tóm tắt ◀── ToolSpec.table / summary
+
+Mọi thứ chạy trên một luồng (GUI thread): Caliper mất vài ms nên không làm đơ giao diện.
+Tool chậm (Pattern Match ảnh lớn) sau này sẽ cần chạy ở luồng phụ (QThread).
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import numpy as np
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDockWidget, QDoubleSpinBox, QFileDialog,
+                               QFormLayout, QGroupBox, QHeaderView, QLabel, QMainWindow, QMessageBox,
+                               QPushButton, QScrollArea, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+
+from ..core.tool import ToolResult
+from ..io.image_source import load_gray
+from . import roi_edit as re_
+from .image_view import ImageView
+from .profile_plot import ProfilePlot
+from .tool_registry import TOOLS, Param, ToolSpec
+
+SAMPLES_DIR = Path(__file__).resolve().parents[2] / "samples" / "images"
+IMAGE_FILTER = "Ảnh (*.png *.bmp *.tif *.tiff *.jpg *.jpeg);;Tất cả (*)"
+ROI_LABELS = {re_.RECT: "Rect (thẳng trục)", re_.ROTATED: "RotatedRect (xoay)"}
+
+
+class ParamForm(QWidget):
+    """Form tự dựng từ danh sách Param: không viết tay ô nhập cho từng Tool."""
+
+    def __init__(self, params: list[Param], on_change, parent=None):
+        super().__init__(parent)
+        self.params = params
+        self.widgets = {}
+        form = QFormLayout(self)
+        form.setContentsMargins(0, 0, 0, 0)
+        for p in params:
+            if p.kind == "choice":
+                w = QComboBox()
+                w.addItems([str(c) for c in p.choices])
+                w.setCurrentText(str(p.default))
+                w.currentTextChanged.connect(on_change)
+            else:
+                w = QDoubleSpinBox() if p.kind == "float" else QSpinBox()
+                if p.kind == "float":
+                    w.setDecimals(p.decimals)
+                w.setRange(p.minimum, p.maximum)
+                w.setSingleStep(p.step)
+                if p.none_at_minimum:
+                    w.setSpecialValueText("Không dùng")   # hiện chữ này khi giá trị = minimum
+                w.setValue(p.minimum if p.default is None else p.default)
+                w.valueChanged.connect(on_change)
+            w.setToolTip(p.tooltip)
+            w.setObjectName(p.name)
+            form.addRow(p.label, w)
+            self.widgets[p.name] = w
+
+    def values(self) -> dict:
+        out = {}
+        for p in self.params:
+            w = self.widgets[p.name]
+            if p.kind == "choice":
+                out[p.name] = w.currentText()
+                continue
+            v = w.value()
+            out[p.name] = None if p.none_at_minimum and v == p.minimum else v
+        return out
+
+    def set_value(self, name: str, value):
+        p = next(q for q in self.params if q.name == name)
+        w = self.widgets[name]
+        if p.kind == "choice":
+            w.setCurrentText(str(value))
+        else:
+            w.setValue(p.minimum if value is None else value)
+
+
+class RoiEditor(QGroupBox):
+    """Loại ROI + 5 ô số (cx, cy, w, h, góc), đồng bộ hai chiều với ROI vẽ bằng chuột."""
+
+    FIELDS = (("cx", "Tâm x"), ("cy", "Tâm y"), ("width", "Rộng (u)"), ("height", "Cao (v)"),
+              ("angle", "Góc (°)"))
+
+    def __init__(self, view: ImageView, parent=None):
+        super().__init__("ROI", parent)
+        self.view = view
+        form = QFormLayout(self)
+        self.kind = QComboBox()
+        for k, label in ROI_LABELS.items():
+            self.kind.addItem(label, k)
+        self.kind.currentIndexChanged.connect(self._kind_changed)
+        form.addRow("Loại", self.kind)
+        self.spins = {}
+        for name, label in self.FIELDS:
+            s = QDoubleSpinBox()
+            s.setDecimals(3)
+            s.setRange(-180, 180) if name == "angle" else s.setRange(-1e5, 1e5)
+            s.setSingleStep(0.5 if name == "angle" else 1)
+            s.setObjectName(f"roi_{name}")
+            s.valueChanged.connect(self._spin_changed)
+            form.addRow(label, s)
+            self.spins[name] = s
+        self.hint = QLabel()
+        self.hint.setWordWrap(True)
+        self.hint.setStyleSheet("color: gray")
+        form.addRow(self.hint)
+        self._updating = False
+        self.show_roi(None)
+
+    def current_kind(self) -> str:
+        return self.kind.currentData()
+
+    def show_roi(self, roi: re_.RoiShape | None):
+        """ROI đổi từ chuột → cập nhật ô số. blockSignals để không kích ngược _spin_changed."""
+        self._updating = True
+        for name, s in self.spins.items():
+            s.blockSignals(True)
+            s.setValue(getattr(roi, name) if roi else 0.0)
+            s.setEnabled(roi is not None and not (name == "angle" and roi.kind == re_.RECT))
+            s.blockSignals(False)
+        if roi is not None and roi.kind != self.current_kind():
+            self.kind.setCurrentIndex(self.kind.findData(roi.kind))
+        self._updating = False
+        self._update_hint()
+
+    def _update_hint(self):
+        if self.current_kind() == re_.RECT:
+            self.hint.setText("Kéo chuột trái trên ảnh: hai góc đối nhau. Biên bắt vào ranh giới pixel.")
+        else:
+            self.hint.setText("Kéo chuột trái cắt ngang cạnh, theo chiều muốn quét (trục u). "
+                              "Tay nắm tròn để xoay.")
+
+    def _kind_changed(self):
+        self._update_hint()
+        if self._updating:
+            return
+        kind = self.current_kind()
+        self.view.roi_kind = kind
+        if self.view.roi is not None:
+            self.view.set_roi(self.view.roi.as_kind(kind))
+
+    def _spin_changed(self):
+        if self._updating or self.view.roi is None:
+            return
+        v = {name: s.value() for name, s in self.spins.items()}
+        if v["width"] <= 0 or v["height"] <= 0:
+            return
+        shape = re_.RoiShape(self.view.roi.kind, **v)
+        self.view.set_roi(re_.snap_rect(shape) if shape.kind == re_.RECT else shape)
+
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Vision Toolkit — Viewer")
+        self.resize(1500, 950)
+        self.image: np.ndarray | None = None
+        self.path: Path | None = None
+        self.last_result: ToolResult | None = None
+
+        self.view = ImageView()
+        self.setCentralWidget(self.view)
+        self.setAcceptDrops(True)
+        self._build_panel()
+        self._build_actions()
+
+        self.view.cursor_moved.connect(self._show_cursor)
+        self.view.roi_changed.connect(self._roi_changed)
+        self.view.roi_committed.connect(self._roi_committed)
+        self._select_tool(self.tool_combo.currentText())
+        self.statusBar().showMessage("Mở ảnh (Ctrl+O) hoặc kéo thả file ảnh vào cửa sổ")
+
+    # ------------------------------------------------------------------ dựng giao diện
+
+    def _build_panel(self):
+        panel = QWidget()
+        lay = QVBoxLayout(panel)
+
+        box = QGroupBox("Tool")
+        bl = QVBoxLayout(box)
+        self.tool_combo = QComboBox()
+        self.tool_combo.addItems(list(TOOLS))
+        self.tool_combo.currentTextChanged.connect(self._select_tool)
+        bl.addWidget(self.tool_combo)
+        self.tool_desc = QLabel()
+        self.tool_desc.setWordWrap(True)
+        self.tool_desc.setStyleSheet("color: gray")
+        bl.addWidget(self.tool_desc)
+        lay.addWidget(box)
+
+        self.roi_editor = RoiEditor(self.view)
+        lay.addWidget(self.roi_editor)
+
+        self.param_box = QGroupBox("Tham số")
+        self.param_layout = QVBoxLayout(self.param_box)
+        self.form: ParamForm | None = None
+        lay.addWidget(self.param_box)
+
+        self.run_btn = QPushButton("Run  (F5)")
+        self.run_btn.setStyleSheet("font-weight: bold; padding: 6px")
+        self.run_btn.clicked.connect(self.run_tool)
+        lay.addWidget(self.run_btn)
+        self.auto_run = QCheckBox("Tự chạy lại khi sửa ROI / tham số")
+        self.auto_run.setChecked(True)
+        lay.addWidget(self.auto_run)
+
+        res = QGroupBox("Kết quả")
+        rl = QVBoxLayout(res)
+        self.summary = QLabel("—")
+        self.summary.setWordWrap(True)
+        self.summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        rl.addWidget(self.summary)
+        self.table = QTableWidget(0, 0)
+        self.table.verticalHeader().setVisible(False)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.table.setMinimumHeight(110)
+        rl.addWidget(self.table)
+        lay.addWidget(res, 1)
+        # Trong QScrollArea, không đặt chiều cao tối thiểu thì các ô bị ép dẹp thay vì hiện thanh cuộn.
+        panel.setMinimumHeight(panel.sizeHint().height())
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(panel)
+        dock = QDockWidget("Bảng điều khiển", self)
+        dock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable)
+        dock.setWidget(scroll)
+        dock.setMinimumWidth(400)
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, dock)
+
+        self.plot = ProfilePlot()
+        pdock = QDockWidget("Profile / gradient (Caliper)", self)
+        pdock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable)
+        pdock.setWidget(self.plot)
+        self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, pdock)
+        self.setCorner(Qt.Corner.BottomRightCorner, Qt.DockWidgetArea.RightDockWidgetArea)
+
+    def _build_actions(self):
+        m = self.menuBar().addMenu("&File")
+        self._action(m, "Mở ảnh…", QKeySequence.StandardKey.Open, self.open_dialog)
+        if SAMPLES_DIR.is_dir():
+            sm = m.addMenu("Ảnh mẫu")
+            for f in sorted(SAMPLES_DIR.glob("*.png")):
+                sm.addAction(f.name, lambda f=f: self.open_image(f))
+        m.addSeparator()
+        self._action(m, "Thoát", QKeySequence.StandardKey.Quit, self.close)
+
+        v = self.menuBar().addMenu("&Xem")
+        self._action(v, "Vừa cửa sổ", "F", self.view.fit)
+        self._action(v, "100 %", "1", lambda: self.view.set_zoom(1.0))
+        self._action(v, "Phóng to ×8 (thấy lưới pixel)", "8", lambda: self.view.set_zoom(8.0))
+        self._action(v, "Xóa ROI", "Delete", lambda: self.view.set_roi(None))
+
+        r = self.menuBar().addMenu("&Run")
+        self._action(r, "Chạy Tool", "F5", self.run_tool)
+        self._action(r, "Chạy Tool ", "Ctrl+R", self.run_tool)
+
+    def _action(self, menu, text, shortcut, slot):
+        a = QAction(text, self)
+        a.setShortcut(QKeySequence(shortcut))
+        a.triggered.connect(slot)
+        menu.addAction(a)
+        return a
+
+    # ------------------------------------------------------------------ ảnh
+
+    def open_dialog(self):
+        start = str(SAMPLES_DIR) if SAMPLES_DIR.is_dir() else ""
+        path, _ = QFileDialog.getOpenFileName(self, "Mở ảnh", start, IMAGE_FILTER)
+        if path:
+            self.open_image(path)
+
+    def open_image(self, path):
+        try:
+            img = load_gray(path)
+        except (ValueError, TypeError) as exc:
+            QMessageBox.warning(self, "Không mở được ảnh", str(exc))
+            return
+        self.set_image(img, Path(path))
+
+    def set_image(self, image: np.ndarray, path: Path | None = None):
+        self.image, self.path = image, path
+        self.view.set_image(image)
+        h, w = image.shape
+        name = path.name if path else "(ảnh trong bộ nhớ)"
+        self.setWindowTitle(f"Vision Toolkit — Viewer — {name}  [{w}×{h}, {image.dtype}]")
+        self._clear_result()
+        if self.view.roi is not None and self.auto_run.isChecked():
+            self.run_tool()
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls():
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        urls = e.mimeData().urls()
+        if urls:
+            self.open_image(urls[0].toLocalFile())
+
+    # ------------------------------------------------------------------ tool
+
+    def spec(self) -> ToolSpec:
+        return TOOLS[self.tool_combo.currentText()]
+
+    def _select_tool(self, name: str):
+        spec = TOOLS[name]
+        if self.form is not None:
+            self.form.setParent(None)
+            self.form.deleteLater()
+        self.form = ParamForm(spec.params, self._params_changed)
+        self.param_layout.addWidget(self.form)
+        self.tool_desc.setText(spec.description)
+        self._update_scan_axis()
+        self._clear_result()
+        self._maybe_run()
+
+    def _update_scan_axis(self):
+        params = self.form.values() if self.form else {}
+        self.view.scan_axis = params.get("direction")
+        self.view.viewport().update()
+
+    def _params_changed(self, *_):
+        self._update_scan_axis()
+        self._maybe_run()
+
+    def _roi_changed(self, roi):
+        self.roi_editor.show_roi(roi)
+        self._maybe_run()
+
+    def _roi_committed(self, roi):
+        self.roi_editor.show_roi(roi)
+        if roi is None:
+            self._clear_result()
+        self._maybe_run()
+
+    def _maybe_run(self):
+        if self.auto_run.isChecked() and self.image is not None and self.view.roi is not None:
+            self.run_tool()
+
+    def run_tool(self) -> ToolResult | None:
+        """Nút Run: dựng Tool từ tham số, gọi tool.run(image, roi), hiện kết quả. Không tính toán gì thêm."""
+        if self.image is None:
+            self.statusBar().showMessage("Chưa có ảnh")
+            return None
+        spec = self.spec()
+        roi = self.view.roi
+        if roi is not None and roi.kind not in spec.roi_kinds:
+            self._show_error(f"{spec.name} không nhận ROI loại {ROI_LABELS[roi.kind]}")
+            return None
+        try:
+            tool = spec.create(self.form.values())
+        except (ValueError, TypeError) as exc:     # tham số sai: Tool báo ngay ở __init__
+            self._show_error(f"Tham số không hợp lệ: {exc}")
+            return None
+        result = tool.run(self.image, roi.to_roi() if roi else None)
+        self.show_result(result)
+        return result
+
+    def show_result(self, r: ToolResult):
+        self.last_result = r
+        self.view.set_graphics(r.graphics if r.success else [])
+        if not r.success:
+            self._show_error(r.message)
+            return
+        text = self.spec().summary(r)
+        if r.message:
+            text = f"{text}   ·   {r.message}" if text else r.message
+        self.summary.setStyleSheet("")
+        self.summary.setText(f"{text}\n({r.elapsed_ms:.1f} ms)")
+        cols, rows = self.spec().table(r)
+        self.table.clear()
+        self.table.setColumnCount(len(cols))
+        self.table.setRowCount(len(rows))
+        self.table.setHorizontalHeaderLabels(cols)
+        for i, row in enumerate(rows):
+            for j, val in enumerate(row):
+                item = QTableWidgetItem(str(val))
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                self.table.setItem(i, j, item)
+        self.plot.set_data(r.values)
+
+    def _show_error(self, msg: str):
+        self.summary.setStyleSheet("color: #e05050")
+        self.summary.setText(f"Lỗi: {msg}")
+        self.table.setRowCount(0)
+        self.plot.set_data(None)
+        self.view.set_graphics([])
+
+    def _clear_result(self):
+        self.last_result = None
+        self.view.set_graphics([])
+        self.summary.setStyleSheet("")
+        self.summary.setText("—")
+        self.table.setRowCount(0)
+        self.table.setColumnCount(0)
+        self.plot.set_data(None)
+
+    # ------------------------------------------------------------------ thanh trạng thái
+
+    def _show_cursor(self, x: float, y: float):
+        if self.image is None:
+            return
+        h, w = self.image.shape
+        col, row = round(x), round(y)          # pixel chứa điểm: tâm pixel là số nguyên
+        val = f"{self.image[row, col]}" if 0 <= col < w and 0 <= row < h else "—"
+        self.statusBar().showMessage(
+            f"x = {x:8.2f}   y = {y:8.2f}   pixel ({col}, {row}) = {val}   ·   zoom {self.view.zoom() * 100:.0f} %")
+
+
+def main(argv=None):
+    argv = sys.argv if argv is None else argv
+    app = QApplication.instance() or QApplication(argv)
+    app.setStyle("Fusion")
+    w = MainWindow()
+    w.show()
+    if len(argv) > 1:
+        w.open_image(argv[1])
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
