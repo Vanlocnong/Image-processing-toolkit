@@ -27,5 +27,7 @@ Danh sách:
 | 4 | `bt2_keo_roi_xoay`: kéo ROI xoay bị lệch | vừa |
 | 5 | `bt1_goc_duong_nhay`: góc đường thẳng nhảy khi vẽ ROI ngược chiều | nhỏ |
 | 5 | `bt2_ransac_chon_it`: RANSAC chỉ giữ vài điểm | vừa |
+| 6 | `bt1_goc_chot_xien`: chốt xiên bị đo "nằm ngang" | nhỏ |
+| 6 | `bt2_dien_tich_mem_hut`: đo mềm mà lại hụt diện tích | vừa |
 
 Quy ước: tự tìm trước, bí thì hỏi. Lời giải và nguyên nhân gốc được ghi vào slide của buổi đó sau khi bạn làm xong.

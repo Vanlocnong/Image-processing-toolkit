@@ -161,3 +161,85 @@ def test_linefinder_in_viewer(win, app):
     assert r.success and r["angle_deg"] == pytest.approx(direct["angle_deg"], abs=1e-12)
     assert r["angle_deg"] == pytest.approx(85, abs=0.05)
     assert win.table.rowCount() == 10 and "góc" in win.summary.text()
+
+
+# --- buổi 6: vành khuyên, CircleFinder, Blob ---
+
+def test_circlefinder_switches_to_annulus_and_measures(win, app):
+    from vision_toolkit.core import AnnulusROI
+    from vision_toolkit.tools import CircleFinderTool
+    img = load_gray("samples/images/circle_defect.png")
+    win.set_image(img)
+    win.tool_combo.setCurrentText("CircleFinder")
+    assert win.roi_editor.current_kind() == re_.ANNULUS            # tool chỉ nhận vành khuyên: tự đổi
+    assert win.view.scan_axis == "outward"
+    roi = AnnulusROI(160, 120, 55, 90)
+    win.view.set_roi(re_.RoiShape.from_roi(roi))
+    app.processEvents()
+    r = win.last_result
+    direct = CircleFinderTool().run(img, roi)
+    assert r.success and (r["cx"], r["cy"], r["r"]) == pytest.approx((direct["cx"], direct["cy"], direct["r"]),
+                                                                    abs=1e-12)
+    assert r["n_used"] == 21 and win.table.rowCount() == 24
+    assert "r = " in win.summary.text()
+    assert not win.roi_editor.form.isRowVisible(win.roi_editor.spins["width"])
+    assert win.roi_editor.spins["r_outer"].value() == 90
+    win.form.set_value("scan", "inward")
+    assert win.view.scan_axis == "inward"
+
+
+def test_mouse_drag_creates_annulus(win, app):
+    win.set_image(load_gray("samples/images/circle.png"))
+    win.tool_combo.setCurrentText("CircleFinder")
+    vp = win.view.viewport()
+    to_screen = lambda p: win.view.mapFromScene(*p)
+    c, e = (160.25, 120.75), (160.25 + 70.5, 120.75)
+    QTest.mousePress(vp, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, to_screen(c))
+    QTest.mouseMove(vp, to_screen((195, 120.75)))
+    QTest.mouseMove(vp, to_screen(e))
+    QTest.mouseRelease(vp, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, to_screen(e))
+    app.processEvents()
+    roi = win.view.roi.to_roi()
+    px = 1 / win.view.zoom()
+    assert (roi.cx, roi.cy) == pytest.approx(c, abs=px)
+    assert (roi.r_inner + roi.r_outer) / 2 == pytest.approx(70.5, abs=2 * px)
+    r = win.last_result
+    assert r.success and r["r"] == pytest.approx(70.5, abs=0.05)
+
+
+def test_spinbox_edits_annulus(win, app):
+    win.set_image(load_gray("samples/images/circle.png"))
+    win.tool_combo.setCurrentText("CircleFinder")
+    win.view.set_roi(re_.AnnulusShape(160, 120, 55, 90))
+    win.roi_editor.spins["span"].setValue(180)
+    app.processEvents()
+    assert win.view.roi.span == 180
+    assert win.last_result["arc_deg"] < 181
+
+
+def test_blob_in_viewer(win, app):
+    from vision_toolkit.tools import BlobTool
+    img = load_gray("samples/images/blobs.png")
+    win.set_image(img)
+    win.tool_combo.setCurrentText("Blob")
+    roi = RectROI(0, 0, 320, 240)
+    win.view.set_roi(re_.RoiShape.from_roi(roi))
+    win.form.set_value("connectivity", "4")
+    win.form.set_value("exclude_border", True)
+    win.form.set_value("expected_count", 4)
+    app.processEvents()
+    r = win.last_result
+    direct = BlobTool(connectivity=4, exclude_border=True, expected_count=4).run(img, roi)
+    assert r.success and r.passed and r["count"] == 4
+    assert [b["area"] for b in r["blobs"]] == [b["area"] for b in direct["blobs"]]
+    assert win.table.rowCount() == 4 and "PASS" in win.summary.text()
+    assert win.plot.hist is not None and win.plot.threshold == r["threshold"]
+
+
+def test_annulus_roi_rejected_by_caliper(win, app):
+    win.set_image(load_gray("samples/images/circle.png"))
+    win.tool_combo.setCurrentText("CircleFinder")
+    win.view.set_roi(re_.AnnulusShape(160, 120, 55, 90))
+    win.tool_combo.setCurrentText("Caliper")                     # Caliper không nhận vành khuyên
+    app.processEvents()
+    assert win.roi_editor.current_kind() == re_.RECT and win.view.roi.kind == re_.RECT

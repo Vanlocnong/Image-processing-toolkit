@@ -12,7 +12,7 @@ Bộ tool xử lý ảnh xám kiểu Cognex VisionPro, tự viết bằng Python
 
 Các tool được nối bằng Pipeline/Job cấu hình JSON, sau này có GUI vẽ ROI.
 
-**Trạng thái:** Giai đoạn 1 đang làm. Có lớp nền `ROI` (gồm `RotatedRectROI`), `Tool`, `HistogramTool`, `CaliperTool` (dò nhiều cạnh subpixel, đo bề rộng cặp cạnh, quét theo hướng bất kỳ), `LineFinderTool` và `CircleFinderTool` (N caliper + fit TLS / tròn hình học, RANSAC loại ngoại lai), `AnnulusROI`, viewer PySide6 (vẽ ROI bằng chuột, chạy Tool, xem overlay), bộ ảnh mẫu tổng hợp và 136 test.
+**Trạng thái:** Giai đoạn 1 đang làm. Có lớp nền `ROI` (gồm `RotatedRectROI`), `Tool`, `HistogramTool`, `CaliperTool` (dò nhiều cạnh subpixel, đo bề rộng cặp cạnh, quét theo hướng bất kỳ), `LineFinderTool` và `CircleFinderTool` (N caliper + fit TLS / tròn hình học, RANSAC loại ngoại lai), `AnnulusROI`, `BlobTool` (ngưỡng Otsu/cố định, gán nhãn 4/8 lân cận, đo diện tích/trọng tâm/góc cứng hoặc mềm subpixel, lọc), viewer PySide6 (vẽ ROI chữ nhật/xoay/vành khuyên bằng chuột, chạy Tool, xem overlay, histogram + ngưỡng), bộ ảnh mẫu tổng hợp và 180 test.
 
 ## Cài đặt (Windows, PowerShell)
 
@@ -31,6 +31,7 @@ pytest -v                             # chạy test
 python scripts\caliper_demo.py        # đo thử bằng Caliper, lưu overlay + đồ thị vào output\caliper
 python scripts\caliper_rotated_demo.py  # Caliper với ROI xoay trên thanh nghiêng 5°, lưu vào output\caliper_rotated
 python scripts\finder_demo.py         # LineFinder + CircleFinder (LSQ vs RANSAC), lưu vào output\finder
+python scripts\blob_demo.py           # Blob trên parts.png + so đo cứng/mềm, lưu vào output\blob
 python -m vision_toolkit.gui.viewer samples\images\bar_slanted.png   # mở viewer (hoặc gõ: vision-viewer)
 ```
 
@@ -104,7 +105,9 @@ python -m vision_toolkit.gui.viewer samples\images\bar_slanted.png
 | Zoom / kéo ảnh | lăn chuột (zoom quanh con trỏ) · giữ chuột giữa hoặc chuột phải để kéo · F vừa cửa sổ · 1 = 100 % · 8 = ×8 |
 | Vẽ ROI thẳng | chọn Loại = Rect, kéo chuột trái từ góc này sang góc kia; biên tự bắt vào ranh giới pixel |
 | Vẽ ROI xoay | chọn Loại = RotatedRect, kéo chuột trái **cắt ngang cạnh, theo chiều muốn quét** (đó là trục u) |
+| Vẽ vành khuyên | chọn Loại = Annulus (CircleFinder tự chọn), bấm ở **tâm**, kéo tới **biên tròn** cần đo; vành dày 30 px ôm biên đó |
 | Sửa ROI | kéo thân để dời, 8 tay nắm vuông để đổi cỡ (cạnh đối diện đứng yên), tay nắm tròn để xoay, hoặc gõ số |
+| Sửa vành khuyên | 2 tay nắm vuông trên tia giữa cung: bán kính trong/ngoài · 2 tay nắm tròn: hai đầu cung (kéo quanh tâm, đầu kia đứng yên) |
 | Chạy | F5 / nút Run. Mặc định tự chạy lại mỗi khi sửa ROI hoặc tham số |
 
 Kết quả: cạnh tối→sáng xanh lá, sáng→tối đỏ, bề rộng vàng, khung ROI Tool đã dùng màu cam.
@@ -119,6 +122,10 @@ Thêm Tool vào viewer = thêm một `ToolSpec` trong `tool_registry.py`.
 
 ![Viewer đo thanh nghiêng 5° bằng ROI xoay](docs/images/viewer_pair_rotated.png)
 
+![Viewer: CircleFinder trên cung 300°](docs/images/viewer_circlefinder.png)
+
+![Viewer: Blob trên parts.png, histogram + ngưỡng ở đồ thị dưới](docs/images/viewer_blob.png)
+
 ## Thử thách
 
 `exercises/` chứa bài tập tìm bug, mỗi buổi 1–2 bài, tách khỏi code chính. Xem `exercises/README.md`.
@@ -129,10 +136,12 @@ Thêm Tool vào viewer = thêm một `ToolSpec` trong `tool_registry.py`.
 |---|---|---|
 | edge_vertical.png | cạnh tối→sáng thẳng đứng | x = 150.3 px |
 | edge_slanted.png | cạnh nghiêng 5° | x = 160.0 tại hàng y = 120 |
-| blobs.png | 3 hình tròn + 1 chữ nhật | tâm, diện tích |
+| blobs.png | 3 hình tròn + 1 chữ nhật | tâm; diện tích chỉ gần đúng (cv2.circle), chỉ dùng để đếm |
 | circle.png | hình tròn | tâm (160.25, 120.75), r = 70.5 |
 | gradient.png | ánh sáng không đều | 30 → 220 |
 | bar_slanted.png | thanh sáng nghiêng 5° | rộng 80.3 px, tâm x = 160 tại hàng y = 120 |
+| circle_defect.png | như circle.png + 2 bụi + 1 ba-via trên biên | tâm, r như circle.png |
+| parts.png | 7 vật tối trên nền sáng (vòng đệm, chốt oval, đĩa, bụi, vật chạm mép) | diện tích, tâm, góc, số lỗ chính xác |
 
 Đáp án đầy đủ trong `samples/images/ground_truth.json`.
 
@@ -165,3 +174,26 @@ Góc đường thẳng đo từ trục +x, cùng chiều quay với ROI xoay; đ
 bị chặn bởi kích thước bin, trong khi Finder đã biết vùng tìm.
 
 ![CircleFinder: LSQ thường vs RANSAC trên circle_defect.png](docs/images/finder_circle_ransac.png)
+
+### BlobTool (buổi 6)
+
+Ngưỡng (Otsu hoặc cố định) → ảnh nhị phân → gán nhãn thành phần liên thông (4 hoặc 8 lân cận) → lọc
+(diện tích, chạm biên ROI) → đo mỗi blob bằng mômen: diện tích, trọng tâm, elip tương đương (góc, trục dài/ngắn),
+chu vi, độ tròn, số lỗ. `expected_count` cho pass/fail kiểu "đủ linh kiện" hoặc "không có khuyết tật" (= 0).
+
+Đo **mềm** (`softness` ≈ |vật − nền|, ngưỡng ở giữa): pixel ở dải biên đếm theo tỉ lệ bị che (cảm biến tích phân
+ánh sáng trên diện tích pixel), lõi vật đếm đúng 1. Trên parts.png: diện tích sai ≤ 0.05 %, tâm lệch < 0.006 px
+(đo cứng: 0.2–0.4 %, tới 0.09 px). Tô-pô luôn lấy từ ảnh nhị phân cứng.
+
+```python
+from vision_toolkit.io.image_source import load_gray
+from vision_toolkit.tools import BlobTool
+
+r = BlobTool("dark", threshold_mode="fixed", threshold=120, softness=160, min_area=20,
+             exclude_border=True).run(load_gray("samples/images/parts.png"))
+print(r["count"], [(b["area"], b["cx"], b["cy"], b["angle_deg"]) for b in r["blobs"]])
+```
+
+![Blob trên parts.png](docs/images/blob_parts.png)
+
+![Đo cứng vs mềm trên 40 đĩa](docs/images/blob_hard_vs_soft.png)

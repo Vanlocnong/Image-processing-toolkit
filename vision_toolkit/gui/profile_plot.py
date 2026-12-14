@@ -1,4 +1,10 @@
-"""Đồ thị nhỏ profile + gradient của Caliper, tự vẽ bằng QPainter (không cần matplotlib)."""
+"""Đồ thị nhỏ tự vẽ bằng QPainter (không cần matplotlib).
+
+Hai chế độ, chọn theo values của kết quả:
+    có "profile" + "gradient"   Caliper / Finder: profile và gradient dọc hướng quét, vạch = cạnh
+    có "histogram"              Histogram / Blob: histogram mức xám trong ROI, vạch = ngưỡng Blob,
+                                dải tô = vùng mềm [t − s/2, t + s/2] khi softness > 0
+"""
 from __future__ import annotations
 
 import numpy as np
@@ -20,6 +26,9 @@ class ProfilePlot(QWidget):
         self.profile = self.gradient = None
         self.origin = 0.0
         self.edges: list[dict] = []
+        self.hist = None
+        self.threshold = None
+        self.softness = 0.0
 
     def set_data(self, values: dict | None):
         if values and "profile" in values and "gradient" in values:
@@ -30,16 +39,49 @@ class ProfilePlot(QWidget):
         else:
             self.profile = self.gradient = None
             self.edges = []
+        h = values.get("histogram") if values else None
+        self.hist = np.asarray(h, float) if h is not None and self.profile is None else None
+        self.threshold = values.get("threshold") if values else None
+        self.softness = float(values.get("softness", 0.0)) if values else 0.0
         self.update()
+
+    def _paint_histogram(self, p: QPainter):
+        """Cột dọc theo √(số pixel): đỉnh nền to gấp trăm lần vật nhỏ vẫn còn thấy được đỉnh của vật."""
+        area = QRectF(self.rect()).adjusted(8, 18, -8, -18)
+        n = len(self.hist)
+        x_of = lambda v: area.left() + (v + 0.5) / n * area.width()
+        h = np.sqrt(self.hist)
+        top = float(h.max()) or 1.0
+        if self.threshold is not None and self.softness > 0:
+            lo, hi = self.threshold - self.softness / 2, self.threshold + self.softness / 2
+            p.fillRect(QRectF(x_of(lo), area.top(), x_of(hi) - x_of(lo), area.height()), QColor(255, 200, 60, 40))
+        p.setPen(QPen(PROFILE_COLOR, 1))
+        for i, v in enumerate(h):
+            if v > 0:
+                x = x_of(i)
+                p.drawLine(QPointF(x, area.bottom()), QPointF(x, area.bottom() - v / top * area.height()))
+        if self.threshold is not None:
+            x = x_of(self.threshold + 0.5)                  # ngưỡng t: pixel > t là vật ⇒ vạch giữa t và t + 1
+            p.setPen(QPen(QColor(255, 200, 60), 1.5))
+            p.drawLine(QPointF(x, area.top()), QPointF(x, area.bottom()))
+            p.drawText(QPointF(x + 3, area.top() + 10), f"t = {self.threshold:g}")
+        p.setPen(QColor(160, 160, 160))
+        p.drawText(QPointF(8, 12), "histogram (trục dọc √số pixel)")
+        p.setPen(QColor(140, 140, 140))
+        p.drawText(QPointF(area.left(), self.height() - 4), "0")
+        p.drawText(QPointF(area.right() - 20, self.height() - 4), f"{n - 1}")
 
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.fillRect(self.rect(), QColor(30, 30, 30))
         p.setFont(QFont("Consolas", 8))
+        if self.hist is not None and self.hist.sum() > 0:
+            self._paint_histogram(p)
+            return
         if self.profile is None or len(self.profile) < 2:
             p.setPen(QColor(150, 150, 150))
-            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Profile / gradient hiện ở đây sau khi chạy Caliper")
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Profile (Caliper) hoặc histogram (Histogram, Blob) hiện ở đây sau khi chạy")
             return
         area = QRectF(self.rect()).adjusted(8, 18, -8, -18)
         n = len(self.profile)
