@@ -167,8 +167,10 @@ class ImageView(QGraphicsView):
             self.setCursor(C.CrossCursor)
         elif handle == re_.MOVE:
             self.setCursor(C.SizeAllCursor)
-        elif handle == re_.ROTATE:
+        elif handle in (re_.ROTATE, re_.ARC_START, re_.ARC_END):
             self.setCursor(C.PointingHandCursor)
+        elif handle in (re_.R_INNER, re_.R_OUTER):
+            self.setCursor(C.SizeAllCursor)
         else:
             self.setCursor(C.SizeAllCursor if 0 not in handle else
                            (C.SizeHorCursor if handle[1] == 0 else C.SizeVerCursor))
@@ -240,7 +242,35 @@ class ImageView(QGraphicsView):
         painter.drawText(QPointF(screen.x() + 4, screen.y() - 4), text)
         painter.restore()
 
+    def _draw_annulus(self, painter, roi: re_.AnnulusShape):
+        """Hai cung + hai bán kính đóng hai đầu (nếu không đủ vòng). Mũi tên chiều quét trên tia giữa cung:
+        "outward" từ vòng trong ra vòng ngoài, "inward" ngược lại (scan_axis do viewer đặt theo tham số scan)."""
+        painter.setPen(self._pen(ROI_COLOR, 1.5, Qt.PenStyle.DashLine))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        for r in (roi.r_inner, roi.r_outer):
+            painter.drawPolyline(QPolygonF([QPointF(*p) for p in roi.outline(r)]))
+        if not roi.is_full:
+            for a in (roi.start, roi.start + roi.span):
+                painter.drawLine(QPointF(*roi.point(roi.r_inner, a)), QPointF(*roi.point(roi.r_outer, a)))
+        painter.drawLine(QPointF(roi.cx - self._px(5), roi.cy), QPointF(roi.cx + self._px(5), roi.cy))
+        painter.drawLine(QPointF(roi.cx, roi.cy - self._px(5)), QPointF(roi.cx, roi.cy + self._px(5)))
+        if self.scan_axis in ("outward", "inward"):
+            mid = roi.start + roi.span / 2 + (12 if roi.is_full else 0)   # lệch khỏi tay nắm bán kính
+            r0, r1 = (roi.r_inner, roi.r_outer) if self.scan_axis == "outward" else (roi.r_outer, roi.r_inner)
+            a = math.radians(mid)
+            u = QPointF(math.cos(a), math.sin(a))          # dọc tia
+            n = QPointF(-u.y(), u.x())                     # ngang tia
+            tip = QPointF(*roi.point(r1, mid))
+            head = min(self._px(9), abs(r1 - r0))
+            back = tip - u * head * (1 if r1 > r0 else -1)
+            painter.setPen(self._pen(ROI_COLOR, 1.5))
+            painter.drawLine(QPointF(*roi.point(r0, mid)), tip)
+            painter.drawPolyline(QPolygonF([back + n * head / 2, tip, back - n * head / 2]))
+
     def _draw_roi(self, painter, roi: re_.RoiShape):
+        if roi.kind == re_.ANNULUS:
+            self._draw_annulus(painter, roi)
+            return
         painter.setPen(self._pen(ROI_COLOR, 1.5, Qt.PenStyle.DashLine))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawPolygon(QPolygonF([QPointF(*c) for c in roi.corners()]))
@@ -266,6 +296,8 @@ class ImageView(QGraphicsView):
         for name, (hx, hy) in handles.items():
             if name == re_.ROTATE:
                 painter.drawLine(QPointF(*roi.to_image(roi.width / 2, 0)), QPointF(hx, hy))
+                painter.drawEllipse(QPointF(hx, hy), s * 0.7, s * 0.7)
+            elif name in (re_.ARC_START, re_.ARC_END):          # tay nắm góc: tròn, như tay nắm xoay
                 painter.drawEllipse(QPointF(hx, hy), s * 0.7, s * 0.7)
             else:
                 painter.drawRect(QRectF(hx - s / 2, hy - s / 2, s, s))

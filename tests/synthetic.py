@@ -110,3 +110,53 @@ def _finish_2d(light: np.ndarray, noise: float, seed: int, dtype) -> np.ndarray:
     if dtype == np.uint16:
         img = img * 256
     return np.clip(np.rint(img), 0, np.iinfo(dtype).max).astype(dtype)
+
+
+# --- Blob: đĩa, elip xoay, vành khuyên ở vị trí lẻ (buổi 6) ------------------------------------
+#
+# Diện tích thật biết chính xác bằng công thức (πr², πab, π(R² − r²)). Làm mờ không đổi tổng ánh sáng,
+# nên Σ (I − nền)/(vật − nền) trên cả ảnh vẫn bằng diện tích thật: đó là đích của đo diện tích "mềm".
+
+def _ellipse_coverage(x, y, cx, cy, a, b, angle_deg, ss):
+    """Phần pixel con nằm trong elip bán trục a (dọc góc angle_deg), b. Khoảng cách có dấu gần đúng
+    bằng (1 − ρ)·bán trục theo hướng đó, đủ để khử răng cưa ở mức 1/ss px."""
+    t = np.deg2rad(angle_deg)
+    dx, dy = x - cx, y - cy
+    u = dx * np.cos(t) + dy * np.sin(t)
+    v = -dx * np.sin(t) + dy * np.cos(t)
+    rho = np.sqrt((u / a) ** 2 + (v / b) ** 2)
+    phi = np.arctan2(v / b, u / a)
+    radius = np.hypot(a * np.cos(phi), b * np.sin(phi))
+    return np.clip((1 - rho) * radius * ss + 0.5, 0, 1)
+
+
+def make_blobs(shapes: list[dict], width=320, height=240, blur=1.0, noise=3.0, seed=0, dtype=np.uint8,
+               dark_on_light=False) -> np.ndarray:
+    """Các vật sáng trên nền tối (dark_on_light=True: đảo lại). Mỗi shape là dict:
+        {"kind": "disc", "cx", "cy", "r"}
+        {"kind": "ellipse", "cx", "cy", "a", "b", "angle"}
+        {"kind": "ring", "cx", "cy", "r_in", "r_out"}            (vòng đệm: blob có 1 lỗ)
+    """
+    def coverage(x, y, ss):
+        light = np.zeros_like(x)
+        for s in shapes:
+            if s["kind"] == "disc":
+                c = np.clip((s["r"] - np.hypot(x - s["cx"], y - s["cy"])) * ss + 0.5, 0, 1)
+            elif s["kind"] == "ellipse":
+                c = _ellipse_coverage(x, y, s["cx"], s["cy"], s["a"], s["b"], s.get("angle", 0.0), ss)
+            elif s["kind"] == "ring":
+                d = np.hypot(x - s["cx"], y - s["cy"])
+                c = _band(d, s["r_in"], s["r_out"], ss)
+            else:
+                raise ValueError(s["kind"])
+            light = np.maximum(light, c)
+        return 1 - light if dark_on_light else light
+    return _finish_2d(_render(coverage, width, height, blur), noise, seed, dtype)
+
+
+def shape_area(s: dict) -> float:
+    if s["kind"] == "disc":
+        return float(np.pi * s["r"] ** 2)
+    if s["kind"] == "ellipse":
+        return float(np.pi * s["a"] * s["b"])
+    return float(np.pi * (s["r_out"] ** 2 - s["r_in"] ** 2))

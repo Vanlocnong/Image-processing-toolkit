@@ -20,8 +20,13 @@ DARK, LIGHT = 40, 200
 RNG = np.random.default_rng(42)
 
 
-def add_noise(img: np.ndarray, sigma: float = 3.0) -> np.ndarray:
+def add_noise(img: np.ndarray, sigma: float = 3.0, rint: bool = False) -> np.ndarray:
+    """rint=False (mặc định, giữ cho các ảnh cũ không đổi): astype(uint8) CẮT phần lẻ ⇒ mọi pixel tối đi
+    trung bình 0.5 mức xám. Vô hại với vị trí cạnh (lệch đều cả hai phía), nhưng làm lệch phép đo diện tích
+    mềm của Blob (+2 px² trên đĩa r = 22, phát hiện ở buổi 6). Ảnh mới dùng rint=True: làm tròn đúng."""
     noisy = img.astype(np.float64) + RNG.normal(0, sigma, img.shape)
+    if rint:
+        noisy = np.rint(noisy)
     return np.clip(noisy, 0, 255).astype(np.uint8)
 
 
@@ -144,6 +149,49 @@ def circle_defect_image(cx=160.25, cy=120.75, r=70.5, blur=1.0, defects=CIRCLE_D
     return add_noise(render(coverage, blur))
 
 
+PARTS = [
+    # Buổi 6, ảnh cho BlobTool: "khay linh kiện" chụp ngược sáng, vật TỐI trên nền SÁNG (polarity="dark").
+    # Tọa độ lẻ để kiểm tra trọng tâm subpixel. Diện tích thật = công thức (πr², πab, π(R² − r²)).
+    {"name": "vong_dem", "kind": "ring", "cx": 70.3, "cy": 70.6, "r_in": 12.0, "r_out": 30.0},
+    {"name": "chot_oval", "kind": "ellipse", "cx": 170.4, "cy": 65.2, "a": 38.0, "b": 13.0, "angle": 25.0},
+    {"name": "dia_lon", "kind": "disc", "cx": 262.7, "cy": 72.1, "r": 22.0},
+    {"name": "chot_xien", "kind": "ellipse", "cx": 90.2, "cy": 180.4, "a": 25.0, "b": 10.0, "angle": -60.0},
+    {"name": "dia_nho", "kind": "disc", "cx": 190.5, "cy": 175.3, "r": 18.0},
+    {"name": "bui", "kind": "disc", "cx": 250.0, "cy": 150.0, "r": 1.8},          # bụi: min_area phải loại
+    {"name": "bi_cat", "kind": "disc", "cx": 312.0, "cy": 205.0, "r": 20.0},      # chạm mép ảnh: exclude_border
+]
+
+
+def _part_coverage(s: dict, x, y, ss):
+    if s["kind"] == "disc":
+        return np.clip((s["r"] - np.hypot(x - s["cx"], y - s["cy"])) * ss + 0.5, 0, 1)
+    if s["kind"] == "ring":
+        d = np.hypot(x - s["cx"], y - s["cy"])
+        return np.clip((d - s["r_in"]) * ss + 0.5, 0, 1) - np.clip((d - s["r_out"]) * ss + 0.5, 0, 1)
+    t = np.deg2rad(s["angle"])
+    dx, dy = x - s["cx"], y - s["cy"]
+    u, v = dx * np.cos(t) + dy * np.sin(t), -dx * np.sin(t) + dy * np.cos(t)
+    rho = np.sqrt((u / s["a"]) ** 2 + (v / s["b"]) ** 2)
+    phi = np.arctan2(v / s["b"], u / s["a"])
+    return np.clip((1 - rho) * np.hypot(s["a"] * np.cos(phi), s["b"] * np.sin(phi)) * ss + 0.5, 0, 1)
+
+
+def parts_image() -> tuple[np.ndarray, list[dict]]:
+    def coverage(x, y, ss):
+        part = np.zeros_like(x)
+        for s in PARTS:
+            part = np.maximum(part, _part_coverage(s, x, y, ss))
+        return 1 - part                        # vật tối trên nền sáng
+    gt = []
+    for s in PARTS:
+        g = dict(s)
+        g["area"] = round(float(np.pi * (s["r_out"] ** 2 - s["r_in"] ** 2) if s["kind"] == "ring" else
+                                np.pi * s["a"] * s["b"] if s["kind"] == "ellipse" else np.pi * s["r"] ** 2), 3)
+        g["holes"] = 1 if s["kind"] == "ring" else 0
+        gt.append(g)
+    return add_noise(render(coverage, 1.0), rint=True), gt
+
+
 def gradient_image() -> np.ndarray:
     """Ánh sáng không đều: sáng dần từ trái sang phải, dùng test Histogram/threshold."""
     ramp = np.tile(np.linspace(30, 220, W), (H, 1))
@@ -184,6 +232,13 @@ def main():
     gt["circle_defect"] = {"cx": 160.25, "cy": 120.75, "r": 70.5, "blur_sigma": 1.0, "defects": CIRCLE_DEFECTS,
                            "note": "Như circle.png + 2 vết bụi tối trên biên + 1 ba-via sáng. Thử CircleFinder "
                                    "AnnulusROI(160, 120, 55, 90), 24 caliper: RANSAC phải loại đúng 3 điểm."}
+
+    # Thêm ở buổi 6, cũng đặt cuối vì cùng lý do.
+    img, parts = parts_image()
+    cv2.imwrite(str(OUT / "parts.png"), img)
+    gt["parts"] = {"polarity": "dark", "blur_sigma": 1.0, "items": parts,
+                   "note": "Vật tối trên nền sáng. Thử Blob polarity=dark, softness=160, ngưỡng fixed 120: "
+                           "5 vật đo được, 'bui' bị min_area loại, 'bi_cat' chạm mép ảnh (exclude_border)."}
 
     (OUT / "ground_truth.json").write_text(json.dumps(gt, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"Đã tạo {len(list(OUT.glob('*.png')))} ảnh trong {OUT}")

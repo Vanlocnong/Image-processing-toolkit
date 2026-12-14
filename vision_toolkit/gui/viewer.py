@@ -35,7 +35,7 @@ from .tool_registry import TOOLS, Param, ToolSpec
 
 SAMPLES_DIR = Path(__file__).resolve().parents[2] / "samples" / "images"
 IMAGE_FILTER = "Ảnh (*.png *.bmp *.tif *.tiff *.jpg *.jpeg);;Tất cả (*)"
-ROI_LABELS = {re_.RECT: "Rect (thẳng trục)", re_.ROTATED: "RotatedRect (xoay)"}
+ROI_LABELS = {re_.RECT: "Rect (thẳng trục)", re_.ROTATED: "RotatedRect (xoay)", re_.ANNULUS: "Annulus (vành khuyên)"}
 
 
 class ParamForm(QWidget):
@@ -53,6 +53,10 @@ class ParamForm(QWidget):
                 w.addItems([str(c) for c in p.choices])
                 w.setCurrentText(str(p.default))
                 w.currentTextChanged.connect(on_change)
+            elif p.kind == "bool":
+                w = QCheckBox()
+                w.setChecked(bool(p.default))
+                w.toggled.connect(on_change)
             else:
                 w = QDoubleSpinBox() if p.kind == "float" else QSpinBox()
                 if p.kind == "float":
@@ -75,6 +79,9 @@ class ParamForm(QWidget):
             if p.kind == "choice":
                 out[p.name] = w.currentText()
                 continue
+            if p.kind == "bool":
+                out[p.name] = w.isChecked()
+                continue
             v = w.value()
             out[p.name] = None if p.none_at_minimum and v == p.minimum else v
         return out
@@ -84,35 +91,52 @@ class ParamForm(QWidget):
         w = self.widgets[name]
         if p.kind == "choice":
             w.setCurrentText(str(value))
+        elif p.kind == "bool":
+            w.setChecked(bool(value))
         else:
             w.setValue(p.minimum if value is None else value)
 
 
 class RoiEditor(QGroupBox):
-    """Loại ROI + 5 ô số (cx, cy, w, h, góc), đồng bộ hai chiều với ROI vẽ bằng chuột."""
+    """Loại ROI + các ô số, đồng bộ hai chiều với ROI vẽ bằng chuột.
 
-    FIELDS = (("cx", "Tâm x"), ("cy", "Tâm y"), ("width", "Rộng (u)"), ("height", "Cao (v)"),
-              ("angle", "Góc (°)"))
+    Chữ nhật: 5 ô (cx, cy, w, h, góc). Vành khuyên: 6 ô (cx, cy, r trong, r ngoài, góc đầu, độ dài cung).
+    Tạo sẵn mọi ô, chỉ hiện những ô của loại ROI đang chọn.
+    """
+
+    FIELDS = {
+        re_.RECT: (("cx", "Tâm x"), ("cy", "Tâm y"), ("width", "Rộng (u)"), ("height", "Cao (v)"),
+                   ("angle", "Góc (°)")),
+        re_.ANNULUS: (("cx", "Tâm x"), ("cy", "Tâm y"), ("r_inner", "Bán kính trong"),
+                      ("r_outer", "Bán kính ngoài"), ("start", "Góc đầu cung (°)"), ("span", "Độ dài cung (°)")),
+    }
+    FIELDS[re_.ROTATED] = FIELDS[re_.RECT]
+    RANGES = {"angle": (-180, 180, 0.5), "start": (-360, 360, 1), "span": (1, 360, 1),
+              "r_inner": (0, 1e5, 1), "r_outer": (0.1, 1e5, 1)}
 
     def __init__(self, view: ImageView, parent=None):
         super().__init__("ROI", parent)
         self.view = view
-        form = QFormLayout(self)
+        self.form = form = QFormLayout(self)
         self.kind = QComboBox()
         for k, label in ROI_LABELS.items():
             self.kind.addItem(label, k)
         self.kind.currentIndexChanged.connect(self._kind_changed)
         form.addRow("Loại", self.kind)
         self.spins = {}
-        for name, label in self.FIELDS:
-            s = QDoubleSpinBox()
-            s.setDecimals(3)
-            s.setRange(-180, 180) if name == "angle" else s.setRange(-1e5, 1e5)
-            s.setSingleStep(0.5 if name == "angle" else 1)
-            s.setObjectName(f"roi_{name}")
-            s.valueChanged.connect(self._spin_changed)
-            form.addRow(label, s)
-            self.spins[name] = s
+        for kind in (re_.RECT, re_.ANNULUS):
+            for name, label in self.FIELDS[kind]:
+                if name in self.spins:
+                    continue
+                s = QDoubleSpinBox()
+                s.setDecimals(3)
+                lo, hi, step = self.RANGES.get(name, (-1e5, 1e5, 1))
+                s.setRange(lo, hi)
+                s.setSingleStep(step)
+                s.setObjectName(f"roi_{name}")
+                s.valueChanged.connect(self._spin_changed)
+                form.addRow(label, s)
+                self.spins[name] = s
         self.hint = QLabel()
         self.hint.setWordWrap(True)
         self.hint.setStyleSheet("color: gray")
@@ -123,31 +147,46 @@ class RoiEditor(QGroupBox):
     def current_kind(self) -> str:
         return self.kind.currentData()
 
-    def show_roi(self, roi: re_.RoiShape | None):
+    def _show_rows(self, kind: str):
+        names = {n for n, _ in self.FIELDS[kind]}
+        for name, s in self.spins.items():
+            self.form.setRowVisible(s, name in names)
+
+    def show_roi(self, roi):
         """ROI đổi từ chuột → cập nhật ô số. blockSignals để không kích ngược _spin_changed."""
         self._updating = True
-        for name, s in self.spins.items():
-            s.blockSignals(True)
-            s.setValue(getattr(roi, name) if roi else 0.0)
-            s.setEnabled(roi is not None and not (name == "angle" and roi.kind == re_.RECT))
-            s.blockSignals(False)
         if roi is not None and roi.kind != self.current_kind():
             self.kind.setCurrentIndex(self.kind.findData(roi.kind))
+        kind = roi.kind if roi is not None else self.current_kind()
+        self._show_rows(kind)
+        for name, s in self.spins.items():
+            s.blockSignals(True)
+            s.setValue(getattr(roi, name, 0.0) if roi else 0.0)
+            s.setEnabled(roi is not None and not (name == "angle" and roi.kind == re_.RECT))
+            s.blockSignals(False)
         self._updating = False
         self._update_hint()
 
     def _update_hint(self):
-        if self.current_kind() == re_.RECT:
+        kind = self.current_kind()
+        if kind == re_.RECT:
             self.hint.setText("Kéo chuột trái trên ảnh: hai góc đối nhau. Biên bắt vào ranh giới pixel.")
-        else:
+        elif kind == re_.ROTATED:
             self.hint.setText("Kéo chuột trái cắt ngang cạnh, theo chiều muốn quét (trục u). "
                               "Tay nắm tròn để xoay.")
+        else:
+            self.hint.setText("Bấm ở TÂM, kéo tới BIÊN tròn cần đo. Tay nắm vuông: bán kính trong/ngoài. "
+                              "Tay nắm tròn: hai đầu cung (kéo quanh tâm để cắt thành cung).")
+
+    def set_kind(self, kind: str):
+        self.kind.setCurrentIndex(self.kind.findData(kind))
 
     def _kind_changed(self):
+        kind = self.current_kind()
+        self._show_rows(kind)
         self._update_hint()
         if self._updating:
             return
-        kind = self.current_kind()
         self.view.roi_kind = kind
         if self.view.roi is not None:
             self.view.set_roi(self.view.roi.as_kind(kind))
@@ -155,10 +194,16 @@ class RoiEditor(QGroupBox):
     def _spin_changed(self):
         if self._updating or self.view.roi is None:
             return
-        v = {name: s.value() for name, s in self.spins.items()}
+        kind = self.view.roi.kind
+        v = {name: self.spins[name].value() for name, _ in self.FIELDS[kind]}
+        if kind == re_.ANNULUS:
+            if v["r_outer"] <= v["r_inner"]:
+                return
+            self.view.set_roi(re_.AnnulusShape(**v))
+            return
         if v["width"] <= 0 or v["height"] <= 0:
             return
-        shape = re_.RoiShape(self.view.roi.kind, **v)
+        shape = re_.RoiShape(kind, **v)
         self.view.set_roi(re_.snap_rect(shape) if shape.kind == re_.RECT else shape)
 
 
@@ -242,7 +287,7 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, dock)
 
         self.plot = ProfilePlot()
-        pdock = QDockWidget("Profile / gradient (Caliper)", self)
+        pdock = QDockWidget("Đồ thị: profile (Caliper) / histogram + ngưỡng (Histogram, Blob)", self)
         pdock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable)
         pdock.setWidget(self.plot)
         self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, pdock)
@@ -323,13 +368,16 @@ class MainWindow(QMainWindow):
         self.form = ParamForm(spec.params, self._params_changed)
         self.param_layout.addWidget(self.form)
         self.tool_desc.setText(spec.description)
+        # Tool không nhận loại ROI đang chọn (vd. CircleFinder cần vành khuyên): tự đổi sang loại đầu tiên nó nhận.
+        if self.roi_editor.current_kind() not in spec.roi_kinds:
+            self.roi_editor.set_kind(spec.roi_kinds[0])
         self._update_scan_axis()
         self._clear_result()
         self._maybe_run()
 
     def _update_scan_axis(self):
         params = self.form.values() if self.form else {}
-        self.view.scan_axis = params.get("direction", self.spec().scan_axis)
+        self.view.scan_axis = params.get("direction") or params.get("scan") or self.spec().scan_axis
         self.view.viewport().update()
 
     def _params_changed(self, *_):

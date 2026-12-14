@@ -11,7 +11,8 @@ from typing import Any, Callable
 
 from ..core.tool import Tool, ToolResult
 from ..tools.caliper import DARK_TO_LIGHT, LIGHT_TO_DARK, CaliperTool
-from ..tools.circle_line_fit import LineFinderTool
+from ..tools.blob import BlobTool
+from ..tools.circle_line_fit import CircleFinderTool, LineFinderTool
 from ..tools.histogram import HistogramTool
 
 
@@ -19,7 +20,7 @@ from ..tools.histogram import HistogramTool
 class Param:
     """Một tham số của Tool, đủ thông tin để viewer tự dựng ô nhập.
 
-    kind      "choice" (danh sách), "float", "int"
+    kind      "choice" (danh sách), "float", "int", "bool" (ô tick)
     none_at   với số: giá trị nhỏ nhất của ô nhập có nghĩa là None ("Không dùng"),
               cho các tham số tùy chọn như expected_width, max_edges
     """
@@ -41,11 +42,11 @@ class ToolSpec:
     name: str
     factory: Callable[..., Tool]
     params: list[Param]
-    roi_kinds: tuple[str, ...]                                  # "rect", "rotated"
+    roi_kinds: tuple[str, ...]          # "rect", "rotated", "annulus"; loại đầu = mặc định khi chọn tool
     table: Callable[[ToolResult], tuple[list[str], list[list]]] = lambda r: ([], [])
     summary: Callable[[ToolResult], str] = lambda r: ""
     description: str = ""
-    scan_axis: str | None = None      # mũi tên chiều quét cố định trên ROI ("x" = trục u); None = theo tham số direction
+    scan_axis: str | None = None      # mũi tên chiều quét cố định ("x" = trục u); None = theo tham số direction/scan
 
     def defaults(self) -> dict:
         return {p.name: p.default for p in self.params}
@@ -108,7 +109,7 @@ def _histogram_table(r: ToolResult):
 HISTOGRAM = ToolSpec(
     name="Histogram",
     factory=HistogramTool,
-    roi_kinds=("rect", "rotated"),
+    roi_kinds=("rect", "rotated", "annulus"),
     table=_histogram_table,
     summary=lambda r: f"mean = {r.values['mean']:.2f}   ·   std = {r.values['std']:.2f}" if r.success else "",
     description="Thống kê mức xám trong ROI.",
@@ -163,4 +164,102 @@ LINE_FINDER = ToolSpec(
     ],
 )
 
-TOOLS: dict[str, ToolSpec] = {s.name: s for s in (CALIPER, LINE_FINDER, HISTOGRAM)}
+
+# --- CircleFinder (buổi 5, vào viewer buổi 6) ---
+
+def _circlefinder_summary(r: ToolResult) -> str:
+    v = r.values
+    if "r" not in v:
+        return ""
+    return (f"tâm ({v['cx']:.3f}, {v['cy']:.3f})   ·   r = {v['r']:.3f} px   ·   rms = {v['rms']:.3f} px   ·   "
+            f"dùng {v['n_used']}/{v['n_found']} điểm, phủ cung {v['arc_deg']:.0f}°")
+
+
+CIRCLE_FINDER = ToolSpec(
+    name="CircleFinder",
+    factory=CircleFinderTool,
+    roi_kinds=("annulus",),
+    table=_linefinder_table,             # cùng dạng bảng điểm: caliper, x, y, residual, inlier
+    summary=_circlefinder_summary,
+    description="Tìm đường tròn: N caliper đặt theo tia trên vành khuyên, quét ra/vào (mũi tên), fit tròn + RANSAC. "
+                "Bấm ở tâm, kéo tới biên tròn.",
+    params=[
+        Param("n_calipers", "Số caliper", "int", 24, minimum=3, maximum=720),
+        Param("scan", "Chiều quét", "choice", "outward", choices=("outward", "inward"),
+              tooltip="outward: từ vòng trong ra vòng ngoài · inward: ngược lại"),
+        Param("caliper_width", "Bề dày caliper (px)", "float", 5.0, minimum=1, maximum=1000, step=1, decimals=1),
+        Param("polarity", "Polarity", "choice", "any", choices=("any", DARK_TO_LIGHT, LIGHT_TO_DARK),
+              tooltip="Theo chiều quét: vật sáng trên nền tối, quét outward gặp cạnh sáng→tối"),
+        Param("edge_pick", "Chọn cạnh", "choice", "strongest", choices=("strongest", "first")),
+        Param("outliers", "Loại ngoại lai", "choice", "ransac", choices=("ransac", "none")),
+        Param("inlier_tol", "Ngưỡng inlier (px)", "float", 0.5, minimum=0.01, maximum=100, step=0.1, decimals=2),
+        Param("filter_sigma", "Lọc Gauss σ (px)", "float", 1.0, minimum=0, maximum=10, step=0.1, decimals=2),
+        Param("contrast_threshold", "Ngưỡng tương phản", "float", 10.0, minimum=0, maximum=65535, step=1,
+              decimals=1),
+    ],
+)
+
+
+# --- Blob (buổi 6) ---
+
+def _f(v, fmt=".3f"):
+    return "—" if v is None else format(v, fmt)
+
+
+def _blob_table(r: ToolResult):
+    cols = ["#", "diện tích", "cx", "cy", "góc", "dài/ngắn", "độ tròn", "lỗ", "chạm biên"]
+    rows = [[b["id"], f"{b['area']:.2f}", f"{b['cx']:.3f}", f"{b['cy']:.3f}", f"{b['angle_deg']:.1f}",
+             _f(b["elongation"], ".2f"), _f(b["circularity"]), b["holes"], "có" if b["touches_border"] else ""]
+            for b in r.values.get("blobs", [])]
+    rows += [[f"× {b['reject']}", f"{b['area']:.2f}", f"{b['cx']:.3f}", f"{b['cy']:.3f}", "", "", "", "", ""]
+             for b in r.values.get("rejected", [])]
+    return cols, rows
+
+
+def _blob_summary(r: ToolResult) -> str:
+    v = r.values
+    if "count" not in v:
+        return ""
+    s = f"{v['count']} blob   ·   ngưỡng t = {v['threshold']:g}"
+    if v["n_rejected"]:
+        s += f"   ·   loại {v['n_rejected']}"
+    if r.passed is not None:
+        s += "   ·   PASS" if r.passed else "   ·   FAIL"
+    return s
+
+
+def _make_blob(connectivity: str = "8", **kw) -> BlobTool:
+    """Ô chọn trả về chữ "4"/"8"; BlobTool cần số."""
+    return BlobTool(connectivity=int(connectivity), **kw)
+
+
+BLOB = ToolSpec(
+    name="Blob",
+    factory=_make_blob,
+    roi_kinds=("rect", "rotated", "annulus"),
+    table=_blob_table,
+    summary=_blob_summary,
+    description="Tách vật khỏi nền bằng ngưỡng, gom pixel liền nhau thành blob, đo diện tích, trọng tâm, góc. "
+                "Đồ thị dưới: histogram ROI + ngưỡng.",
+    params=[
+        Param("polarity", "Vật", "choice", "light", choices=("light", "dark"),
+              tooltip="light: vật sáng trên nền tối · dark: vật tối trên nền sáng"),
+        Param("threshold_mode", "Ngưỡng", "choice", "otsu", choices=("otsu", "fixed")),
+        Param("threshold", "Ngưỡng cố định", "float", 128.0, minimum=0, maximum=65535, step=1, decimals=1,
+              tooltip="Chỉ dùng khi Ngưỡng = fixed. Pixel > t là vật sáng"),
+        Param("softness", "Độ mềm (mức xám)", "float", 0.0, minimum=0, maximum=65535, step=5, decimals=1,
+              tooltip="0 = đếm pixel. Đặt ≈ |vật − nền| (vd 160) và ngưỡng ở giữa để đo diện tích/trọng tâm subpixel"),
+        Param("connectivity", "Lân cận", "choice", "8", choices=("8", "4")),
+        Param("min_area", "Diện tích min (px²)", "float", 10.0, minimum=0, maximum=1e8, step=10, decimals=1),
+        Param("max_area", "Diện tích max (px²)", "float", None, minimum=0, maximum=1e8, step=100, decimals=1,
+              none_at_minimum=True, tooltip="0 = không giới hạn"),
+        Param("exclude_border", "Bỏ blob chạm biên ROI", "bool", False),
+        Param("sort_by", "Sắp xếp", "choice", "area", choices=("area", "x", "y")),
+        Param("max_blobs", "Giữ tối đa", "int", None, minimum=0, maximum=100000, none_at_minimum=True,
+              tooltip="0 = tất cả"),
+        Param("expected_count", "Số blob mong đợi", "int", None, minimum=-1, maximum=100000, none_at_minimum=True,
+              tooltip="-1 = không kiểm. Đặt 0 để kiểm 'không có khuyết tật' (PASS khi không tìm thấy blob nào)"),
+    ],
+)
+
+TOOLS: dict[str, ToolSpec] = {s.name: s for s in (CALIPER, LINE_FINDER, CIRCLE_FINDER, BLOB, HISTOGRAM)}
