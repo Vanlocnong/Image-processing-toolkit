@@ -160,3 +160,26 @@ def shape_area(s: dict) -> float:
     if s["kind"] == "ellipse":
         return float(np.pi * s["a"] * s["b"])
     return float(np.pi * (s["r_out"] ** 2 - s["r_in"] ** 2))
+
+
+def fourier_shift(image: np.ndarray, dx: float, dy: float, pad: int = 64) -> np.ndarray:
+    """Dịch ảnh THẬT đi (dx, dy) pixel lẻ, trả về float64 (chưa làm tròn). Dùng để kiểm chứng trên ảnh thật.
+
+    Ảnh thật không có ground truth vị trí tuyệt đối, nhưng có thể có ground truth TƯƠNG ĐỐI: dịch ảnh một
+    lượng biết trước rồi xem tool đo ra đúng lượng dịch đó không. Dịch bằng pha Fourier (định lý dịch:
+    f(x − d) ⇔ F(k)·e^(−2πi·k·d)) là phép dịch "lý tưởng" cho ảnh giới hạn băng tần, không làm mờ như
+    nội suy song tuyến (song tuyến tại 0.5 px = trung bình 2 pixel = một bộ lọc thông thấp).
+    Đệm phản xạ `pad` px để chỗ nối vòng (FFT coi ảnh tuần hoàn) nằm ngoài vùng trả về.
+    """
+    p = np.pad(np.asarray(image, np.float64), pad, mode="reflect")
+    fy = np.fft.fftfreq(p.shape[0])[:, None]
+    fx = np.fft.fftfreq(p.shape[1])[None, :]
+    out = np.real(np.fft.ifft2(np.fft.fft2(p) * np.exp(-2j * np.pi * (fx * dx + fy * dy))))
+    return out[pad:-pad, pad:-pad]
+
+
+def to_uint8(img: np.ndarray, noise: float = 0.0, seed: int = 0) -> np.ndarray:
+    """Thêm nhiễu Gauss rồi làm tròn (rint, không cắt cụt) về uint8."""
+    if noise > 0:
+        img = img + np.random.default_rng(seed).normal(0, noise, img.shape)
+    return np.clip(np.rint(img), 0, 255).astype(np.uint8)
