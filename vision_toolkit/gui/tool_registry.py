@@ -36,6 +36,7 @@ class Param:
     decimals: int = 2
     none_at_minimum: bool = False
     tooltip: str = ""
+    none_text: str = "Không dùng"     # chữ hiện ở ô nhập khi giá trị là None (vd "Tự động")
 
 
 @dataclass
@@ -270,8 +271,9 @@ BLOB = ToolSpec(
 # --- PatternMatch (buổi 7) ---
 
 def _pattern_table(r: ToolResult):
-    cols = ["#", "x (tâm)", "y (tâm)", "score"]
-    rows = [[m["id"], f"{m['x']:.3f}", f"{m['y']:.3f}", f"{m['score']:.4f}"] for m in r.values.get("matches", [])]
+    cols = ["#", "x (tâm)", "y (tâm)", "góc (°)", "score"]
+    rows = [[m["id"], f"{m['x']:.3f}", f"{m['y']:.3f}", f"{m['angle']:+.3f}", f"{m['score']:.4f}"]
+            for m in r.values.get("matches", [])]
     return cols, rows
 
 
@@ -281,6 +283,8 @@ def _pattern_summary(r: ToolResult) -> str:
         return ""
     w, h = v["template_size"]
     s = f"{v['count']} kết quả   ·   điểm cao nhất {v['best_score']:.4f}   ·   mẫu {w}×{h}"
+    if "levels" in v:
+        s += f"   ·   pyramid {v['levels']} cấp, {v['n_angles_top']} góc ở cấp đỉnh"
     if r.passed is not None:
         s += "   ·   PASS" if r.passed else "   ·   FAIL"
     return s
@@ -293,7 +297,7 @@ PATTERN_MATCH = ToolSpec(
     table=_pattern_table,
     summary=_pattern_summary,
     trainable=True,
-    description="Tìm mẫu bằng NCC (bất biến độ sáng, chưa chịu xoay). 1) Vẽ ROI quanh vật mẫu, bấm "
+    description="Tìm mẫu bằng NCC (bất biến độ sáng) + góc xoay, pyramid thô → tinh. 1) Vẽ ROI quanh vật mẫu, bấm "
                 "\"Train mẫu từ ROI\". 2) Vẽ ROI vùng tìm (mẫu phải nằm trọn trong đó) hoặc xóa ROI để tìm cả ảnh.",
     params=[
         Param("min_score", "Điểm tối thiểu", "float", 0.7, minimum=0, maximum=1, step=0.05, decimals=3,
@@ -305,6 +309,14 @@ PATTERN_MATCH = ToolSpec(
               tooltip="quad2d: mặt bậc hai 3×3 · parabola: parabol riêng x, y · none: vị trí nguyên"),
         Param("expected_count", "Số kết quả mong đợi", "int", None, minimum=-1, maximum=1000, none_at_minimum=True,
               tooltip="-1 = không kiểm (PASS khi thấy ≥ 1)"),
+        Param("angle_min", "Góc nhỏ nhất (°)", "float", -180.0, minimum=-360, maximum=360, step=5, decimals=1,
+              tooltip="Khoảng góc tìm. 0..0 = không xoay (nhanh nhất). −180..180 = mọi hướng"),
+        Param("angle_max", "Góc lớn nhất (°)", "float", 180.0, minimum=-360, maximum=360, step=5, decimals=1,
+              tooltip="> 0 = vật quay thuận chiều kim đồng hồ so với lúc train"),
+        Param("levels", "Số cấp pyramid", "int", None, minimum=0, maximum=5, none_at_minimum=True, none_text="Tự động",
+              tooltip="0 = tự chọn (mẫu ở cấp đỉnh còn ≥ 12 px) · 1 = không dùng pyramid (chậm, để so sánh)"),
+        Param("smooth_sigma", "Làm mờ σ (px)", "float", 1.0, minimum=0, maximum=5, step=0.25, decimals=2,
+              tooltip="Làm mờ cả ảnh và mẫu trước khi so: giảm lệch góc do nội suy mẫu xoay. 0 = tắt"),
     ],
 )
 

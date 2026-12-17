@@ -93,7 +93,7 @@ def test_finds_exact_training_position(tpl):
     m = r["matches"][0]
     assert m["score"] == pytest.approx(1.0, abs=1e-9)
     assert (m["x"], m["y"]) == pytest.approx((240 + 39.5, 100 + 31.5), abs=0.05)
-    assert len(r.graphics) == 2 and r.overlay.shape == (512, 512, 3)
+    assert len(r.graphics) == 3 and r.overlay.shape == (512, 512, 3)
 
 
 @pytest.mark.parametrize("dx, dy", [(0.25, 0.0), (0.5, 0.5), (-0.7, 0.35), (1.3, -1.1)])

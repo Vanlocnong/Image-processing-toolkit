@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from math import erf, exp, pi, sqrt
 
+import cv2
 import numpy as np
 
 DARK, LIGHT = 40, 200
@@ -183,3 +184,22 @@ def to_uint8(img: np.ndarray, noise: float = 0.0, seed: int = 0) -> np.ndarray:
     if noise > 0:
         img = img + np.random.default_rng(seed).normal(0, noise, img.shape)
     return np.clip(np.rint(img), 0, 255).astype(np.uint8)
+
+
+def rotate_about(image: np.ndarray, angle_deg: float, center: tuple[float, float],
+                 shift: tuple[float, float] = (0.0, 0.0)) -> np.ndarray:
+    """Xoay ảnh THẬT angle_deg quanh `center` rồi dịch `shift`: điểm center → center + shift. Trả float64.
+
+    angle > 0 = thuận chiều kim đồng hồ trên màn hình (như RotatedRectROI). Ground truth của PatternMatch:
+    vật có tâm tại `center` lúc train ⇒ ở ảnh mới tâm = center + shift, góc = angle_deg.
+    Nội suy Lanczos 8×8 (gần "lý tưởng" như phép dịch Fourier, ít làm mờ hơn song tuyến/bicubic) và biên
+    phản xạ. OpenCV làm tròn vị trí lẻ về 1/32 px ⇒ sai số ground truth ≤ 1/64 px, đủ nhỏ để kiểm 0.1 px.
+    """
+    a = np.deg2rad(angle_deg)
+    R = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+    c = np.asarray(center, np.float64)
+    t = c + np.asarray(shift, np.float64) - R @ c
+    M = np.hstack([R, t[:, None]])
+    h, w = image.shape
+    return cv2.warpAffine(np.asarray(image, np.float32), M, (w, h), flags=cv2.INTER_LANCZOS4,
+                          borderMode=cv2.BORDER_REFLECT).astype(np.float64)

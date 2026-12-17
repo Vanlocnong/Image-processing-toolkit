@@ -282,11 +282,25 @@ def test_pattern_match_train_and_find(win, app):
     win.view.set_roi(re_.RoiShape.from_roi(search))
     app.processEvents()
     r = win.last_result
-    direct = PatternMatchTool(train_template(img, tpl_roi)).run(img, search)
+    # viewer mặc định tìm mọi góc −180..180 (buổi 8)
+    direct = PatternMatchTool(train_template(img, tpl_roi), angle_min=-180, angle_max=180).run(img, search)
     assert r.success and r.passed and r["count"] == 1
     assert r["matches"][0]["x"] == pytest.approx(direct["matches"][0]["x"], abs=1e-12)
+    assert abs(r["matches"][0]["angle"]) < 0.05
+    assert win.table.columnCount() == 5
     # Khớp đúng vị trí train (score 1), nhưng đỉnh NCC không đối xứng nên subpixel lệch ~0.013 px, không phải 0.
     assert r["matches"][0]["x"] == pytest.approx(240 + 39.5, abs=0.05)
     assert win.table.rowCount() == 1 and "PASS" in win.summary.text()
     win.tool_combo.setCurrentText("Blob")
     assert not win.train_box.isVisible()
+
+
+def test_pattern_match_rotation_params_in_form(win, app):
+    """Buổi 8: form có khoảng góc + số cấp pyramid; ô levels = minimum hiện "Tự động" và trả None."""
+    win.tool_combo.setCurrentText("PatternMatch")
+    app.processEvents()
+    form = win.form
+    assert form.widgets["levels"].specialValueText() == "Tự động"
+    vals = form.values()
+    assert vals["levels"] is None and vals["angle_min"] == -180 and vals["angle_max"] == 180
+    assert vals["smooth_sigma"] == 1.0

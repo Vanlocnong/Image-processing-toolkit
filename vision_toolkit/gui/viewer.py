@@ -69,7 +69,7 @@ class ParamForm(QWidget):
                 w.setRange(p.minimum, p.maximum)
                 w.setSingleStep(p.step)
                 if p.none_at_minimum:
-                    w.setSpecialValueText("Không dùng")   # hiện chữ này khi giá trị = minimum
+                    w.setSpecialValueText(p.none_text)   # hiện chữ này khi giá trị = minimum
                 w.setValue(p.minimum if p.default is None else p.default)
                 w.valueChanged.connect(on_change)
             w.setToolTip(p.tooltip)
