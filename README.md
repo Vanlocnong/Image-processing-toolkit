@@ -12,7 +12,7 @@ Bộ tool xử lý ảnh xám kiểu Cognex VisionPro, tự viết bằng Python
 
 Các tool được nối bằng Pipeline/Job cấu hình JSON, sau này có GUI vẽ ROI.
 
-**Trạng thái:** Giai đoạn 1 đang làm. Có lớp nền `ROI` (gồm `RotatedRectROI`), `Tool`, `HistogramTool`, `CaliperTool` (dò nhiều cạnh subpixel, đo bề rộng cặp cạnh, quét theo hướng bất kỳ), `LineFinderTool` và `CircleFinderTool` (N caliper + fit TLS / tròn hình học, RANSAC loại ngoại lai), `AnnulusROI`, `BlobTool` (ngưỡng Otsu/cố định, gán nhãn 4/8 lân cận, đo diện tích/trọng tâm/góc cứng hoặc mềm subpixel, lọc), viewer PySide6 (vẽ ROI chữ nhật/xoay/vành khuyên bằng chuột, chạy Tool, xem overlay, histogram + ngưỡng), bộ ảnh mẫu tổng hợp và 180 test.
+**Trạng thái:** Giai đoạn 1 đang làm. Có lớp nền `ROI` (gồm `RotatedRectROI`), `Tool`, `HistogramTool`, `CaliperTool` (dò nhiều cạnh subpixel, đo bề rộng cặp cạnh, quét theo hướng bất kỳ), `LineFinderTool` và `CircleFinderTool` (N caliper + fit TLS / tròn hình học, RANSAC loại ngoại lai), `AnnulusROI`, `BlobTool` (ngưỡng Otsu/cố định, gán nhãn 4/8 lân cận, đo diện tích/trọng tâm/góc cứng hoặc mềm subpixel, lọc), `PatternMatchTool` (NCC bất biến độ sáng, đỉnh subpixel, nhiều kết quả, tìm cả góc xoay −180..180° với pyramid thô → tinh), viewer PySide6 (vẽ ROI chữ nhật/xoay/vành khuyên bằng chuột, train mẫu, chạy Tool, xem overlay, histogram + ngưỡng), bộ ảnh mẫu tổng hợp, ảnh thật công khai để kiểm chứng và 219 test.
 
 ## Cài đặt (Windows, PowerShell)
 
@@ -32,6 +32,8 @@ python scripts\caliper_demo.py        # đo thử bằng Caliper, lưu overlay +
 python scripts\caliper_rotated_demo.py  # Caliper với ROI xoay trên thanh nghiêng 5°, lưu vào output\caliper_rotated
 python scripts\finder_demo.py         # LineFinder + CircleFinder (LSQ vs RANSAC), lưu vào output\finder
 python scripts\blob_demo.py           # Blob trên parts.png + so đo cứng/mềm, lưu vào output\blob
+python scripts\validate_public.py     # kiểm chứng 6 tool trên ảnh thật công khai, lưu vào output\validate
+python scripts\validate_rotation.py   # PatternMatch có xoay: độ chính xác 72 góc, tốc độ pyramid, vì sao làm mờ
 python -m vision_toolkit.gui.viewer samples\images\bar_slanted.png   # mở viewer (hoặc gõ: vision-viewer)
 ```
 
@@ -197,3 +199,84 @@ print(r["count"], [(b["area"], b["cx"], b["cy"], b["angle_deg"]) for b in r["blo
 ![Blob trên parts.png](docs/images/blob_parts.png)
 
 ![Đo cứng vs mềm trên 40 đĩa](docs/images/blob_hard_vs_soft.png)
+
+### PatternMatchTool (buổi 7)
+
+Train mẫu (cắt vùng ROI chữ nhật) → trượt mẫu trên vùng tìm, mỗi vị trí chấm điểm NCC → các đỉnh ≥ `min_score`,
+cách nhau ≥ `min_distance` → đỉnh subpixel bằng mặt bậc hai 3×3 (`quad2d`). NCC trừ trung bình và chia độ lệch
+chuẩn của cả hai cửa sổ nên ảnh tối/sáng đi (I' = a·I + b) vẫn cho cùng điểm; SSD thì không. Tử số tính bằng
+một phép lọc (FFT), mẫu số bằng ảnh tích phân. Chưa chịu xoay/đổi tỉ lệ (buổi sau: góc + pyramid).
+
+```python
+from vision_toolkit.core import RectROI
+from vision_toolkit.io.image_source import load_gray
+from vision_toolkit.tools import PatternMatchTool
+from vision_toolkit.tools.pattern_match import train_template
+
+img = load_gray("samples/public/camera.png")
+tpl = train_template(img, RectROI(240, 100, 80, 64))
+r = PatternMatchTool(tpl, min_score=0.7).run(img, RectROI(180, 50, 200, 170))
+print(r["matches"])          # [{id, x, y (tâm mẫu), score, u, v (góc trên-trái), width, height}]
+```
+
+Trong viewer: chọn PatternMatch, vẽ ROI quanh vật mẫu, bấm **Train mẫu từ ROI**, rồi vẽ ROI vùng tìm.
+
+![Khái niệm Pattern Match NCC](docs/images/pattern_concept.png)
+
+![PatternMatch trong viewer](docs/images/viewer_patternmatch.png)
+
+### PatternMatch có xoay + pyramid (buổi 8)
+
+Thêm `angle_min`, `angle_max` (độ, > 0 = thuận kim đồng hồ), `levels` (None = tự chọn) và `smooth_sigma` (mặc định 1).
+Mặc định của Tool vẫn là 0..0 (không xoay, như buổi 7); viewer mặc định −180..180.
+
+1. **Pyramid**: `pyr_down` (Gauss 5×5 rồi bỏ 1 pixel/2) đến khi cạnh ngắn của mẫu còn ≥ 12 px. Ít pixel hơn 4×/cấp,
+   và mẫu nhỏ đi nên bước góc được phép to gấp đôi/cấp (δ = 1/r rad, r = nửa đường chéo mẫu: góc xa nhất dịch ~1 px).
+2. **Cấp đỉnh**: quét mọi góc; mỗi góc một mẫu xoay (ánh xạ ngược + song tuyến) kèm **mặt nạ** (4 góc trống không tính);
+   NCC có mặt nạ = 3 phép lọc. Max theo góc ⇒ ứng viên (x, y, góc).
+3. **Xuống từng cấp**: ×2 tọa độ, chỉ thử 3 góc trong cửa sổ ±3 px. **Cấp 0**: leo đồi + parabol theo góc, quad2d theo (x, y).
+4. **Làm mờ σ = 1** cả ảnh lẫn mẫu: mẫu xoay bị nội suy làm mờ theo góc, ảnh thật thì không; độ mờ lệch đó kéo lệch
+   góc (0.24° max khi σ = 0 → 0.09° khi σ = 1). Bonus: vị trí ở góc 0 cũng tốt hơn (0.031 → 0.007 px RMS).
+
+```python
+r = PatternMatchTool(tpl, angle_min=-180, angle_max=180).run(img)
+m = r["matches"][0]          # {id, x, y, angle, score, u, v, width, height, corners}
+```
+
+| Kết quả (camera.png, nhiễu σ 2) | |
+|---|---|
+| 72 góc −180..180°, dịch lẻ ±10 px | góc RMS 0.03° (max 0.08°), vị trí RMS 0.02 px (max 0.04) |
+| Thời gian −180..180°, ảnh 512×512, mẫu 80×64 | 1 cấp ~10 s · 2 cấp ~1.1 s · 3 cấp (tự chọn) ~0.25 s (40× nhanh hơn) |
+
+Quét góc + NCC so với feature (ORB/AKAZE): quét góc chính xác hơn và chịu được mẫu ít góc cạnh, nhưng tốn theo số góc
+và chưa chịu đổi tỉ lệ; feature không cần quét, chịu xoay/tỉ lệ/che khuất, nhưng cần nhiều điểm đặc trưng và kém chính xác.
+
+![Khái niệm xoay + pyramid](docs/images/pattern_rotation_concept.png)
+
+![Độ chính xác theo góc, vì sao làm mờ](docs/images/validate_rotation_accuracy.png)
+
+![Tốc độ có/không pyramid](docs/images/validate_rotation_speed.png)
+
+![PatternMatch xoay trong viewer](docs/images/viewer_patternmatch_rotation.png)
+
+## Kiểm chứng trên ảnh thật (buổi 7)
+
+`samples/public/` chứa ảnh thật công khai (xem `SOURCES.md`). Không có ground truth tuyệt đối nên
+`scripts/validate_public.py` dịch ảnh một lượng lẻ biết trước (pha Fourier) + nhiễu σ = 2 rồi so lượng dịch đo được:
+
+| Tool | RMS sai số dịch | max | lặp lại σ |
+|---|---|---|---|
+| PatternMatch (camera), từ buổi 8 làm mờ σ 1 | 0.007 px (buổi 7: 0.031) | 0.017 | 0.003 |
+| CircleFinder, inlier_tol 0.5 (đồng xu) | 0.052 | 0.175 | 0.055 |
+| CircleFinder, inlier_tol 1.0 (đồng xu) | 0.014 | 0.044 | 0.002 |
+| Blob cứng / mềm (đồng xu) | 0.095 / 0.034 | 0.195 / 0.069 | 0.037 / 0.014 |
+| LineFinder / Caliper (cạnh tòa nhà) | 0.032 / 0.036 | 0.057 / 0.058 | 0.004 / 0.005 |
+
+Bài học chỉ ảnh thật mới lộ: (1) mép đồng xu thật lệch tròn ~0.4 px nên `inlier_tol` 0.5 làm RANSAC lúc chọn 26, lúc 27
+điểm ⇒ kết quả nhảy; đặt ≈ 2–3 × độ lệch hình dạng. (2) coins.png sáng không đều: Otsu toàn ảnh đếm "đúng" 24 blob
+nhưng một blob là nền dính đồng xu, cần làm phẳng nền trước. (3) đỉnh NCC có sai số hình chữ S theo phần lẻ
+(pixel locking) tới ~0.065 px; từ buổi 8 PatternMatch làm mờ σ = 1 cả ảnh lẫn mẫu nên còn ~0.019 px.
+
+![Sai số dịch chuyển trên ảnh thật](docs/images/validate_shift_errors.png)
+
+![NCC vs SSD khi ảnh tối đi](docs/images/validate_ncc_vs_ssd.png)

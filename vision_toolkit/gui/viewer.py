@@ -13,6 +13,9 @@ Luồng dữ liệu (viewer KHÔNG chứa thuật toán):
 
 Mọi thứ chạy trên một luồng (GUI thread): Caliper mất vài ms nên không làm đơ giao diện.
 Tool chậm (Pattern Match ảnh lớn) sau này sẽ cần chạy ở luồng phụ (QThread).
+
+Tool cần mẫu (PatternMatch, buổi 7): nút "Train mẫu từ ROI" cắt vùng ROI hiện tại thành mẫu (giữ trong
+MainWindow.template), sau đó ROI là vùng tìm. Thuật toán cắt mẫu vẫn nằm trong tools/pattern_match.py.
 """
 from __future__ import annotations
 
@@ -21,15 +24,17 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtGui import QAction, QKeySequence, QPixmap
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDockWidget, QDoubleSpinBox, QFileDialog,
-                               QFormLayout, QGroupBox, QHeaderView, QLabel, QMainWindow, QMessageBox,
+                               QFormLayout, QGroupBox, QHeaderView, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
                                QPushButton, QScrollArea, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from ..core.tool import ToolResult
+from ..core.tool import Graphic, ToolResult
 from ..io.image_source import load_gray
+from ..tools.pattern_match import train_template
 from . import roi_edit as re_
 from .image_view import ImageView
+from .qt_image import gray_to_qimage
 from .profile_plot import ProfilePlot
 from .tool_registry import TOOLS, Param, ToolSpec
 
@@ -64,7 +69,7 @@ class ParamForm(QWidget):
                 w.setRange(p.minimum, p.maximum)
                 w.setSingleStep(p.step)
                 if p.none_at_minimum:
-                    w.setSpecialValueText("Không dùng")   # hiện chữ này khi giá trị = minimum
+                    w.setSpecialValueText(p.none_text)   # hiện chữ này khi giá trị = minimum
                 w.setValue(p.minimum if p.default is None else p.default)
                 w.valueChanged.connect(on_change)
             w.setToolTip(p.tooltip)
@@ -215,6 +220,8 @@ class MainWindow(QMainWindow):
         self.image: np.ndarray | None = None
         self.path: Path | None = None
         self.last_result: ToolResult | None = None
+        self.template: np.ndarray | None = None          # mẫu đã train (PatternMatch)
+        self.template_box: tuple[float, float, float, float] | None = None   # (x0, y0, x1, y1) vùng đã train
 
         self.view = ImageView()
         self.setCentralWidget(self.view)
@@ -248,6 +255,21 @@ class MainWindow(QMainWindow):
 
         self.roi_editor = RoiEditor(self.view)
         lay.addWidget(self.roi_editor)
+
+        self.train_box = QGroupBox("Mẫu (template)")
+        tl = QHBoxLayout(self.train_box)
+        self.train_btn = QPushButton("Train mẫu từ ROI")
+        self.train_btn.clicked.connect(self.train_from_roi)
+        tl.addWidget(self.train_btn)
+        self.template_thumb = QLabel()
+        self.template_thumb.setFixedSize(96, 72)
+        self.template_thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.template_thumb.setStyleSheet("border: 1px solid #888")
+        tl.addWidget(self.template_thumb)
+        self.template_info = QLabel("Chưa có mẫu")
+        self.template_info.setWordWrap(True)
+        tl.addWidget(self.template_info, 1)
+        lay.addWidget(self.train_box)
 
         self.param_box = QGroupBox("Tham số")
         self.param_layout = QVBoxLayout(self.param_box)
@@ -328,13 +350,21 @@ class MainWindow(QMainWindow):
         if path:
             self.open_image(path)
 
-    def open_image(self, path):
+    def open_image(self, path) -> bool:
+        """Mở ảnh; lỗi thì báo bằng hộp thoại, không làm sập viewer. Trả về True nếu mở được.
+
+        Bắt OSError chứ không chỉ FileNotFoundError: OSError là lớp cha của mọi lỗi hệ điều hành khi đọc file
+        (không có file, không có quyền đọc, đường dẫn là thư mục...). Bug buổi 6: chỉ bắt ValueError/TypeError
+        nên file không tồn tại (vd. gõ sai tên ở dòng lệnh) làm viewer văng traceback và thoát.
+        """
         try:
             img = load_gray(path)
-        except (ValueError, TypeError) as exc:
+        except (OSError, ValueError, TypeError) as exc:
             QMessageBox.warning(self, "Không mở được ảnh", str(exc))
-            return
+            self.statusBar().showMessage(f"Không mở được ảnh: {exc}")
+            return False
         self.set_image(img, Path(path))
+        return True
 
     def set_image(self, image: np.ndarray, path: Path | None = None):
         self.image, self.path = image, path
@@ -368,6 +398,7 @@ class MainWindow(QMainWindow):
         self.form = ParamForm(spec.params, self._params_changed)
         self.param_layout.addWidget(self.form)
         self.tool_desc.setText(spec.description)
+        self.train_box.setVisible(spec.trainable)
         # Tool không nhận loại ROI đang chọn (vd. CircleFinder cần vành khuyên): tự đổi sang loại đầu tiên nó nhận.
         if self.roi_editor.current_kind() not in spec.roi_kinds:
             self.roi_editor.set_kind(spec.roi_kinds[0])
@@ -408,8 +439,11 @@ class MainWindow(QMainWindow):
         if roi is not None and roi.kind not in spec.roi_kinds:
             self._show_error(f"{spec.name} không nhận ROI loại {ROI_LABELS[roi.kind]}")
             return None
+        if spec.trainable and self.template is None:
+            self._show_error("Chưa có mẫu: vẽ ROI chữ nhật quanh vật mẫu rồi bấm \"Train mẫu từ ROI\"")
+            return None
         try:
-            tool = spec.create(self.form.values())
+            tool = spec.create(self.form.values(), template=self.template)
         except (ValueError, TypeError) as exc:     # tham số sai: Tool báo ngay ở __init__
             self._show_error(f"Tham số không hợp lệ: {exc}")
             return None
@@ -417,9 +451,42 @@ class MainWindow(QMainWindow):
         self.show_result(result)
         return result
 
+    def train_from_roi(self) -> bool:
+        """Cắt vùng ROI chữ nhật hiện tại thành mẫu. Sau đó vẽ ROI mới làm vùng tìm."""
+        roi = self.view.roi
+        if self.image is None or roi is None:
+            self._show_error("Cần mở ảnh và vẽ ROI chữ nhật quanh vật mẫu trước khi Train")
+            return False
+        if roi.kind != re_.RECT:
+            self._show_error("Train mẫu chỉ nhận ROI chữ nhật thẳng trục (Rect)")
+            return False
+        core_roi = roi.to_roi()
+        try:
+            self.template = train_template(self.image, core_roi)
+        except ValueError as exc:
+            self._show_error(str(exc))
+            return False
+        x, y, w, h = core_roi.clipped_bbox(self.image.shape)
+        self.template_box = (x - 0.5, y - 0.5, x + w - 0.5, y + h - 0.5)
+        th, tw = self.template.shape
+        pix = QPixmap.fromImage(gray_to_qimage(self.template)).scaled(
+            self.template_thumb.size(), Qt.AspectRatioMode.KeepAspectRatio)
+        self.template_thumb.setPixmap(pix)
+        self.template_info.setText(f"{tw}×{th} px tại ({x}, {y}). Giờ vẽ ROI vùng tìm rồi Run.")
+        self.statusBar().showMessage("Đã train mẫu. Vẽ ROI vùng tìm (mẫu phải nằm trọn trong đó) hoặc xóa ROI.")
+        self._maybe_run()
+        return True
+
+    def _template_graphic(self) -> list[Graphic]:
+        """Khung xám mờ đánh dấu chỗ đã train mẫu (chỉ để nhìn, không phải kết quả)."""
+        if not self.spec().trainable or self.template_box is None:
+            return []
+        x0, y0, x1, y1 = self.template_box
+        return [Graphic("polygon", [(x0, y0), (x1, y0), (x1, y1), (x0, y1)], (150, 150, 150))]
+
     def show_result(self, r: ToolResult):
         self.last_result = r
-        self.view.set_graphics(r.graphics if r.success else [])
+        self.view.set_graphics((r.graphics if r.success else []) + self._template_graphic())
         if not r.success:
             self._show_error(r.message)
             return

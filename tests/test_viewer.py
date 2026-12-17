@@ -243,3 +243,64 @@ def test_annulus_roi_rejected_by_caliper(win, app):
     win.tool_combo.setCurrentText("Caliper")                     # Caliper không nhận vành khuyên
     app.processEvents()
     assert win.roi_editor.current_kind() == re_.RECT and win.view.roi.kind == re_.RECT
+
+
+# --- buổi 7: lỗi mở file, PatternMatch ---
+
+def test_load_gray_missing_file_raises_clear_error(tmp_path):
+    with pytest.raises(FileNotFoundError, match="Không tìm thấy file ảnh"):
+        load_gray(tmp_path / "khong_co.png")
+    with pytest.raises(FileNotFoundError):
+        load_gray(tmp_path)                                   # thư mục, không phải file
+
+
+def test_open_missing_file_does_not_crash(win, app, monkeypatch):
+    """Bug buổi 6: file không tồn tại → FileNotFoundError văng ra, viewer thoát. Giờ chỉ báo lỗi."""
+    from PySide6.QtWidgets import QMessageBox
+    shown = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: shown.append(a[2]))   # hộp thoại modal: chặn
+    win.set_image(load_gray("samples/images/blobs.png"))
+    assert win.open_image("samples/images/khong_co_file_nay.png") is False
+    assert shown and "Không tìm thấy" in shown[0]
+    assert win.image is not None and win.path is None             # ảnh cũ vẫn giữ nguyên
+
+
+def test_pattern_match_train_and_find(win, app):
+    from vision_toolkit.tools import PatternMatchTool
+    from vision_toolkit.tools.pattern_match import train_template
+    img = load_gray("samples/public/camera.png")
+    win.set_image(img)
+    win.tool_combo.setCurrentText("PatternMatch")
+    assert win.train_box.isVisible()
+    tpl_roi = RectROI(240, 100, 80, 64)
+    win.view.set_roi(re_.RoiShape.from_roi(tpl_roi))
+    app.processEvents()
+    assert "Chưa có mẫu" in win.summary.text()                    # chưa train: báo, không sập
+    assert win.train_from_roi()
+    assert win.template.shape == (64, 80)
+    search = RectROI(180, 50, 200, 170)
+    win.view.set_roi(re_.RoiShape.from_roi(search))
+    app.processEvents()
+    r = win.last_result
+    # viewer mặc định tìm mọi góc −180..180 (buổi 8)
+    direct = PatternMatchTool(train_template(img, tpl_roi), angle_min=-180, angle_max=180).run(img, search)
+    assert r.success and r.passed and r["count"] == 1
+    assert r["matches"][0]["x"] == pytest.approx(direct["matches"][0]["x"], abs=1e-12)
+    assert abs(r["matches"][0]["angle"]) < 0.05
+    assert win.table.columnCount() == 5
+    # Khớp đúng vị trí train (score 1), nhưng đỉnh NCC không đối xứng nên subpixel lệch ~0.013 px, không phải 0.
+    assert r["matches"][0]["x"] == pytest.approx(240 + 39.5, abs=0.05)
+    assert win.table.rowCount() == 1 and "PASS" in win.summary.text()
+    win.tool_combo.setCurrentText("Blob")
+    assert not win.train_box.isVisible()
+
+
+def test_pattern_match_rotation_params_in_form(win, app):
+    """Buổi 8: form có khoảng góc + số cấp pyramid; ô levels = minimum hiện "Tự động" và trả None."""
+    win.tool_combo.setCurrentText("PatternMatch")
+    app.processEvents()
+    form = win.form
+    assert form.widgets["levels"].specialValueText() == "Tự động"
+    vals = form.values()
+    assert vals["levels"] is None and vals["angle_min"] == -180 and vals["angle_max"] == 180
+    assert vals["smooth_sigma"] == 1.0
