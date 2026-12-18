@@ -12,7 +12,7 @@ Bộ tool xử lý ảnh xám kiểu Cognex VisionPro, tự viết bằng Python
 
 Các tool được nối bằng Pipeline/Job cấu hình JSON, sau này có GUI vẽ ROI.
 
-**Trạng thái:** Giai đoạn 1 đang làm. Có lớp nền `ROI` (gồm `RotatedRectROI`), `Tool`, `HistogramTool`, `CaliperTool` (dò nhiều cạnh subpixel, đo bề rộng cặp cạnh, quét theo hướng bất kỳ), `LineFinderTool` và `CircleFinderTool` (N caliper + fit TLS / tròn hình học, RANSAC loại ngoại lai), `AnnulusROI`, `BlobTool` (ngưỡng Otsu/cố định, gán nhãn 4/8 lân cận, đo diện tích/trọng tâm/góc cứng hoặc mềm subpixel, lọc), `PatternMatchTool` (NCC bất biến độ sáng, đỉnh subpixel, nhiều kết quả, tìm cả góc xoay −180..180° với pyramid thô → tinh), viewer PySide6 (vẽ ROI chữ nhật/xoay/vành khuyên bằng chuột, train mẫu, chạy Tool, xem overlay, histogram + ngưỡng), bộ ảnh mẫu tổng hợp, ảnh thật công khai để kiểm chứng và 219 test.
+**Trạng thái:** Giai đoạn 1 đang làm. Có lớp nền `ROI` (gồm `RotatedRectROI`), `Tool`, `HistogramTool`, `CaliperTool` (dò nhiều cạnh subpixel, đo bề rộng cặp cạnh, quét theo hướng bất kỳ), `LineFinderTool` và `CircleFinderTool` (N caliper + fit TLS / tròn hình học, RANSAC loại ngoại lai), `AnnulusROI`, `BlobTool` (ngưỡng Otsu/cố định, gán nhãn 4/8 lân cận, đo diện tích/trọng tâm/góc cứng hoặc mềm subpixel, lọc), `PatternMatchTool` (NCC bất biến độ sáng, đỉnh subpixel, nhiều kết quả, tìm cả góc xoay −180..180° với pyramid thô → tinh), viewer PySide6 (vẽ ROI chữ nhật/xoay/vành khuyên bằng chuột, train mẫu, chạy Tool, xem overlay, histogram + ngưỡng), bộ ảnh mẫu tổng hợp, ảnh thật công khai để kiểm chứng, công cụ kiểm tra môi trường `python -m vision_toolkit` và 225 test.
 
 ## Cài đặt (Windows, PowerShell)
 
@@ -35,7 +35,11 @@ python scripts\blob_demo.py           # Blob trên parts.png + so đo cứng/m�
 python scripts\validate_public.py     # kiểm chứng 6 tool trên ảnh thật công khai, lưu vào output\validate
 python scripts\validate_rotation.py   # PatternMatch có xoay: độ chính xác 72 góc, tốc độ pyramid, vì sao làm mờ
 python -m vision_toolkit.gui.viewer samples\images\bar_slanted.png   # mở viewer (hoặc gõ: vision-viewer)
+python -m vision_toolkit               # "bác sĩ": Python/venv nào, nạp code từ đâu, thư viện, git, module bị che khuất
 ```
+
+Git và cách Python tìm module (venv, `pip install -e`, `sys.path`, `python -m`): xem
+[docs/buoi9_git_va_module.md](docs/buoi9_git_va_module.md).
 
 ## Khái niệm cốt lõi
 

@@ -33,5 +33,7 @@ Danh sách:
 | 7 | `bt2_dich_phai_ra_dich_xuong`: dịch sang phải, tool báo dịch xuống | vừa |
 | 8 | `bt1_mau_xoay_nguoc`: vật xoay +25°, tool báo −25° | nhỏ |
 | 8 | `bt2_goc_trung_binh_ve_0`: vật quanh 180°, góc trung bình ra ~0° | vừa |
+| 9 | `bt1_chay_rieng_thi_dung`: chạy riêng thì đúng, import vào thì sai | nhỏ |
+| 9 | `bt2_xung_dot_merge`: gỡ xung đột merge trong repo nháp (cần git) | vừa |
 
 Quy ước: tự tìm trước, bí thì hỏi. Lời giải và nguyên nhân gốc được ghi vào slide của buổi đó sau khi bạn làm xong.
