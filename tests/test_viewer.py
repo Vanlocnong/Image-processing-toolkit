@@ -304,3 +304,55 @@ def test_pattern_match_rotation_params_in_form(win, app):
     vals = form.values()
     assert vals["levels"] is None and vals["angle_min"] == -180 and vals["angle_max"] == 180
     assert vals["smooth_sigma"] == 1.0
+
+
+# --- buổi 10: lưu / mở Tool + ROI ---
+
+def test_save_and_load_tool_file_restores_everything(win, app, tmp_path):
+    img = make_bars([(100, 140)])
+    win.set_image(img)
+    win.tool_combo.setCurrentText("Caliper")
+    win.form.set_value("mode", "pair")
+    win.form.set_value("filter_sigma", 1.7)
+    roi = RotatedRectROI(120.0, 120.0, 90.0, 30.0, 0.0)
+    win.view.set_roi(re_.RoiShape.from_roi(roi))
+    app.processEvents()
+    width = win.last_result["width"]
+    path = tmp_path / "caliper.json"
+    assert win.save_tool_file(path)
+
+    win.tool_combo.setCurrentText("Blob")                     # đổi hết đi
+    win.view.set_roi(None)
+    assert win.load_tool_file(path)
+    app.processEvents()
+    assert win.tool_combo.currentText() == "Caliper"
+    vals = win.form.values()
+    assert vals["mode"] == "pair" and vals["filter_sigma"] == pytest.approx(1.7)
+    assert win.view.roi.to_roi() == roi
+    assert win.last_result["width"] == pytest.approx(width, abs=1e-12)    # tự chạy lại, cùng kết quả
+
+
+def test_load_tool_file_keeps_hidden_params_and_template(win, app, tmp_path):
+    from vision_toolkit.io.tool_file import save_tool
+    from vision_toolkit.tools import LineFinderTool, PatternMatchTool
+    path = save_tool(tmp_path / "lf.json", LineFinderTool(seed=7, ransac_iterations=50), None)
+    assert win.load_tool_file(path)
+    assert win.hidden_params == {"min_points": 3, "ransac_iterations": 50, "seed": 7}
+    tool = win._build_tool()
+    assert tool.seed == 7 and tool.ransac_iterations == 50          # không mất khi chạy / lưu lại
+
+    tpl = (np.arange(30 * 20).reshape(20, 30) % 200).astype(np.uint8)
+    path = save_tool(tmp_path / "pm.json", PatternMatchTool(tpl, min_score=0.6), RectROI(0, 0, 50, 40))
+    assert win.load_tool_file(path)
+    assert win.tool_combo.currentText() == "PatternMatch" and np.array_equal(win.template, tpl)
+    assert win.form.values()["min_score"] == pytest.approx(0.6)
+    assert win.form.values()["angle_min"] == 0               # giá trị trong file thắng mặc định viewer (−180)
+
+
+def test_load_bad_tool_file_does_not_crash(win, app, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    shown = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a: shown.append(a[2]))
+    bad = tmp_path / "x.json"
+    bad.write_text("{không phải json", encoding="utf-8")
+    assert win.load_tool_file(bad) is False and "JSON" in shown[0]

@@ -6,15 +6,14 @@ from __future__ import annotations
 
 import numpy as np
 
+from ..core.params import Param
 from ..core.roi import ROI
 from ..core.tool import Tool, ToolResult
 
 
 class HistogramTool(Tool):
     name = "Histogram"
-
-    def __init__(self, bins: int = 256):
-        self.bins = bins
+    PARAMS = (Param("bins", "int", 256, label="Số bin", minimum=2, maximum=65536),)
 
     def _process(self, image: np.ndarray, roi: ROI | None) -> ToolResult:
         px = roi.pixels(image) if roi is not None else image.ravel()

@@ -33,11 +33,11 @@ OUT = ROOT / "output" / "blob"
 def parts_demo():
     gt = json.loads((SAMPLES / "ground_truth.json").read_text(encoding="utf-8"))["parts"]["items"]
     img = load_gray(SAMPLES / "parts.png")
-    otsu = BlobTool("dark").run(img)["threshold"]
+    otsu = BlobTool(polarity="dark").run(img)["threshold"]
     print(f"Otsu trên parts.png: t = {otsu:g}  (nền 200, vật 40: giữa hai mức là 120)")
     results = {}
     for soft in (0, 160):
-        r = BlobTool("dark", threshold_mode="fixed", threshold=120, softness=soft, min_area=20,
+        r = BlobTool(polarity="dark", threshold_mode="fixed", threshold=120, softness=soft, min_area=20,
                      exclude_border=True).run(img)
         results[soft] = r
         print(f"\nsoftness = {soft}: {r['count']} blob, loại {[b['reject'] for b in r['rejected']]}  "

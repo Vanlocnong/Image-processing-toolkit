@@ -1,21 +1,71 @@
 """ROI (Region of Interest) — vùng ảnh mà một Tool sẽ xử lý.
 
-Có 4 loại: RectROI (chữ nhật thẳng trục), RotatedRectROI (chữ nhật xoay, buổi 3), CircleROI và
-AnnulusROI (vành khuyên / cung vành khuyên, buổi 5: vùng tìm của CircleFinder). Polygon sẽ thêm ở Giai đoạn 3.
+Có 5 loại: RectROI (chữ nhật thẳng trục), RotatedRectROI (chữ nhật xoay, buổi 3), CircleROI,
+AnnulusROI (vành khuyên / cung vành khuyên, buổi 5: vùng tìm của CircleFinder) và PolygonROI (đa giác, buổi 10).
 
 Quy ước tọa độ: x = cột, y = hàng, gốc (0, 0) ở góc trên-trái ảnh,
 đơn vị pixel. Giống OpenCV.
+
+Giao diện chung (chuẩn hóa ở buổi 10) — mọi ROI đều có:
+    bounding_box()        (x, y, w, h) nguyên bao trọn ROI
+    contains(x, y)        điểm (lẻ được, nhận mảng) có nằm trong ROI không
+    mask(shape)           = contains() tại TÂM từng pixel  (test kiểm hai hàm này luôn khớp nhau)
+    transformed(T)        ROI mới sau phép dời/xoay/phóng T (Transform2D) — cái Fixture sẽ dùng
+    to_dict() / ROI.from_dict(d)   đổi qua lại dict thuần ⇒ ghi JSON được
 """
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, fields
+from typing import ClassVar
 
 import numpy as np
 
+from .transform import Transform2D
+
 
 class ROI(ABC):
-    """Lớp cơ sở cho mọi ROI."""
+    """Lớp cơ sở cho mọi ROI.
+
+    Sổ đăng ký (registry): mỗi lớp con tự ghi tên mình vào ROI._registry lúc Python đọc tới định nghĩa lớp
+    (__init_subclass__ chạy khi một lớp con được TẠO, không phải khi tạo đối tượng). Nhờ vậy from_dict chỉ cần
+    tra tên trong dict, không phải viết tay một chuỗi if/elif cho từng loại ROI.
+    """
+    _registry: ClassVar[dict[str, type["ROI"]]] = {}
+
+    def __init_subclass__(cls, **kw):
+        super().__init_subclass__(**kw)
+        ROI._registry[cls.__name__] = cls
+
+    # --- lưu / nạp -------------------------------------------------------------------------------
+    def to_dict(self) -> dict:
+        """{"type": "RotatedRectROI", "cx": ..., ...}: chỉ số thực/list, ghi thẳng ra JSON được."""
+        d = {"type": type(self).__name__}
+        for k, v in asdict(self).items():
+            d[k] = [list(map(float, p)) for p in v] if isinstance(v, tuple) else float(v)
+        return d
+
+    @staticmethod
+    def from_dict(d: dict) -> "ROI":
+        d = dict(d)
+        name = d.pop("type", None)
+        cls = ROI._registry.get(name)
+        if cls is None:
+            raise ValueError(f"Không biết loại ROI {name!r}. Có: {sorted(ROI._registry)}")
+        known = {f.name for f in fields(cls)}
+        unknown = set(d) - known
+        if unknown:
+            raise ValueError(f"{name} không có trường {sorted(unknown)}")
+        return cls(**d)
+
+    # --- hình học --------------------------------------------------------------------------------
+    @abstractmethod
+    def contains(self, x, y) -> np.ndarray:
+        """True nếu điểm (x, y) nằm trong ROI (biên tính là trong). Nhận số hoặc mảng (broadcast)."""
+
+    @abstractmethod
+    def transformed(self, t: Transform2D) -> "ROI":
+        """ROI sau phép biến đổi t (ROI là bất biến/frozen: luôn trả ROI MỚI, không sửa ROI cũ)."""
 
     @abstractmethod
     def bounding_box(self) -> tuple[int, int, int, int]:
@@ -70,7 +120,23 @@ class RectROI(ROI):
 
     @property
     def center(self) -> tuple[float, float]:
-        return self.x + self.width / 2, self.y + self.height / 2
+        """Tâm hình học theo quy ước pixel (biên trái ở x − 0.5). Bản cũ trả x + w/2 (lệch 0.5 px):
+        chưa nơi nào dùng, sửa ở buổi 10 khi transformed() cần tâm đúng."""
+        return self.x - 0.5 + self.width / 2, self.y - 0.5 + self.height / 2
+
+    def contains(self, x, y):
+        # Cùng tập pixel với mask(): cột floor(x) .. ceil(x + w) − 1
+        x0, y0, w, h = self.bounding_box()
+        x, y = np.asarray(x, np.float64), np.asarray(y, np.float64)
+        return (x >= x0 - 0.5) & (x < x0 + w - 0.5) & (y >= y0 - 0.5) & (y < y0 + h - 0.5)
+
+    def transformed(self, t):
+        """Chữ nhật thẳng trục sau khi xoay thì KHÔNG còn thẳng trục ⇒ luôn trả RotatedRectROI.
+
+        RectROI phủ trọn pixel x .. x+w−1, tức vùng liên tục [x − 0.5, x + w − 0.5]: tâm ở x − 0.5 + w/2.
+        """
+        cx, cy = t.apply(*self.center)
+        return RotatedRectROI(float(cx), float(cy), self.width * t.scale, self.height * t.scale, t.angle_deg)
 
 
 @dataclass(frozen=True)
@@ -93,7 +159,15 @@ class CircleROI(ROI):
     def mask(self, shape):
         H, W = shape[:2]
         yy, xx = np.ogrid[:H, :W]
-        return (xx - self.cx) ** 2 + (yy - self.cy) ** 2 <= self.radius ** 2
+        return self.contains(xx, yy)
+
+    def contains(self, x, y):
+        return (np.asarray(x, np.float64) - self.cx) ** 2 + (np.asarray(y, np.float64) - self.cy) ** 2 \
+            <= self.radius ** 2
+
+    def transformed(self, t):
+        cx, cy = t.apply(self.cx, self.cy)
+        return CircleROI(float(cx), float(cy), self.radius * t.scale)
 
 
 @dataclass(frozen=True)
@@ -151,8 +225,17 @@ class RotatedRectROI(ROI):
     def mask(self, shape):
         H, W = shape[:2]
         yy, xx = np.mgrid[:H, :W]
-        u, v = self.to_local(xx, yy)
+        return self.contains(xx, yy)
+
+    def contains(self, x, y):
+        u, v = self.to_local(x, y)
         return (np.abs(u) <= self.width / 2) & (np.abs(v) <= self.height / 2)
+
+    def transformed(self, t):
+        """Tâm đi theo t, góc cộng thêm góc của t, kích thước nhân scale."""
+        cx, cy = t.apply(self.cx, self.cy)
+        return RotatedRectROI(float(cx), float(cy), self.width * t.scale, self.height * t.scale,
+                              self.angle_deg + t.angle_deg)
 
     def sample_grid(self, step: float = 1.0) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Lưới điểm cách đều `step` px, đối xứng quanh tâm.
@@ -218,12 +301,86 @@ class AnnulusROI(ROI):
     def mask(self, shape):
         H, W = shape[:2]
         yy, xx = np.ogrid[:H, :W]
-        d2 = (xx - self.cx) ** 2 + (yy - self.cy) ** 2
+        return self.contains(xx, yy)
+
+    def contains(self, x, y):
+        dx, dy = np.asarray(x, np.float64) - self.cx, np.asarray(y, np.float64) - self.cy
+        d2 = dx ** 2 + dy ** 2
         m = (d2 >= self.r_inner ** 2) & (d2 <= self.r_outer ** 2)
         if not self.is_full:
-            ang = np.degrees(np.arctan2(yy - self.cy, xx - self.cx))
+            ang = np.degrees(np.arctan2(dy, dx))
             m &= np.mod(ang - self.start_deg, 360.0) <= self.span_deg
         return m
+
+    def transformed(self, t):
+        """Tâm đi theo t, bán kính nhân scale, cung quay thêm góc của t (độ dài cung giữ nguyên)."""
+        cx, cy = t.apply(self.cx, self.cy)
+        return AnnulusROI(float(cx), float(cy), self.r_inner * t.scale, self.r_outer * t.scale,
+                          self.start_deg + t.angle_deg, self.span_deg)
+
+
+@dataclass(frozen=True)
+class PolygonROI(ROI):
+    """Đa giác bất kỳ (lồi hoặc lõm), đỉnh (x, y) theo thứ tự đi quanh biên. Tự khép kín (không lặp đỉnh đầu).
+
+    Dùng cho kiểm tra ngoại quan vùng có hình dạng lạ (Blob, Histogram). Đây là ROI duy nhất vẫn đúng sau một
+    phép affine bất kỳ, nhưng Caliper/Finder không quét trên đa giác được (không có "hướng quét").
+
+    Điểm trong đa giác: thuật "bắn tia" (ray casting, quy tắc chẵn–lẻ). Từ điểm P bắn một tia sang phải (+x),
+    đếm số lần tia cắt các cạnh: lẻ ⇒ P ở trong, chẵn ⇒ ở ngoài. Đúng với cả đa giác lõm.
+
+           ┌──────────┐
+           │  P ●─────┼──▶   cắt 1 lần ⇒ trong
+           │     ┌────┘
+           │     │  Q ●───▶  cắt 0 lần ⇒ ngoài   (chỗ lõm)
+           └─────┘
+    """
+    points: tuple[tuple[float, float], ...]
+
+    def __post_init__(self):
+        pts = tuple((float(x), float(y)) for x, y in self.points)
+        object.__setattr__(self, "points", pts)          # frozen dataclass: phải gán kiểu này
+        if len(pts) < 3:
+            raise ValueError("PolygonROI cần ít nhất 3 đỉnh")
+        if abs(self.area) < 1e-9:
+            raise ValueError("PolygonROI có diện tích bằng 0 (các đỉnh thẳng hàng?)")
+
+    @property
+    def area(self) -> float:
+        """Công thức dây giày (shoelace): ½·|Σ (x_i·y_{i+1} − x_{i+1}·y_i)|."""
+        p = np.asarray(self.points)
+        x, y = p[:, 0], p[:, 1]
+        return float(abs(np.dot(x, np.roll(y, -1)) - np.dot(np.roll(x, -1), y)) / 2)
+
+    def bounding_box(self):
+        p = np.asarray(self.points)
+        x0, y0 = np.floor(p.min(axis=0)).astype(int)
+        x1, y1 = np.ceil(p.max(axis=0)).astype(int) + 1
+        return int(x0), int(y0), int(x1 - x0), int(y1 - y0)
+
+    def contains(self, x, y):
+        x, y = np.broadcast_arrays(np.asarray(x, np.float64), np.asarray(y, np.float64))
+        inside = np.zeros(x.shape, bool)
+        p = self.points
+        for (xa, ya), (xb, yb) in zip(p, p[1:] + p[:1]):
+            # Cạnh A→B cắt đường ngang qua y khi y nằm giữa ya và yb (một đầu ≤, một đầu >: không đếm đỉnh 2 lần).
+            crosses = (ya > y) != (yb > y)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                x_cross = xa + (y - ya) * (xb - xa) / (yb - ya)    # hoành độ giao điểm
+            inside ^= crosses & (x < x_cross)                         # giao điểm ở bên phải P ⇒ đảo trạng thái
+        return inside
+
+    def mask(self, shape):
+        m = np.zeros(shape[:2], bool)
+        x, y, w, h = self.clipped_bbox(shape)          # chỉ tính trong khung bao: nhanh hơn cả ảnh
+        yy, xx = np.mgrid[y:y + h, x:x + w]
+        m[y:y + h, x:x + w] = self.contains(xx, yy)
+        return m
+
+    def transformed(self, t):
+        p = np.asarray(self.points)
+        xs, ys = t.apply(p[:, 0], p[:, 1])
+        return PolygonROI(tuple(zip(xs.tolist(), ys.tolist())))
 
 
 def bilinear(image: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:

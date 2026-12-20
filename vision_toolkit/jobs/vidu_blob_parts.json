@@ -1,0 +1,28 @@
+{
+  "format": "vision_toolkit.tool",
+  "version": 1,
+  "tool": {
+    "tool": "Blob",
+    "params": {
+      "polarity": "dark",
+      "threshold_mode": "fixed",
+      "threshold": 120.0,
+      "softness": 160.0,
+      "connectivity": 8,
+      "min_area": 10.0,
+      "max_area": null,
+      "exclude_border": true,
+      "sort_by": "x",
+      "max_blobs": null,
+      "expected_count": null
+    }
+  },
+  "roi": {
+    "type": "RectROI",
+    "x": 0.0,
+    "y": 0.0,
+    "width": 320.0,
+    "height": 240.0
+  },
+  "image": "samples/images/parts.png"
+}

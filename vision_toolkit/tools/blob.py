@@ -26,6 +26,7 @@ import math
 import cv2
 import numpy as np
 
+from ..core.params import Param
 from ..core.roi import ROI
 from ..core.tool import Graphic, Tool, ToolResult, draw_graphics
 
@@ -200,28 +201,29 @@ class BlobTool(Tool):
             circularity, angle_deg, major, minor, elongation, holes, touches_border}], histogram (của ROI).
     """
     name = "Blob"
+    PARAMS = (
+        Param("polarity", "choice", LIGHT, label="Vật", choices=(LIGHT, DARK),
+              tooltip="light: vật sáng trên nền tối · dark: vật tối trên nền sáng"),
+        Param("threshold_mode", "choice", "otsu", label="Ngưỡng", choices=("otsu", "fixed")),
+        Param("threshold", "float", 128.0, label="Ngưỡng cố định", minimum=0, maximum=65535, decimals=1,
+              tooltip="Chỉ dùng khi Ngưỡng = fixed. Pixel > t là vật sáng"),
+        Param("softness", "float", 0.0, label="Độ mềm (mức xám)", minimum=0, maximum=65535, step=5, decimals=1,
+              tooltip="0 = đếm pixel. Đặt ≈ |vật − nền| (vd 160) và ngưỡng ở giữa để đo diện tích/trọng tâm subpixel"),
+        Param("connectivity", "choice", 8, label="Lân cận", choices=(8, 4)),
+        Param("min_area", "float", 10.0, label="Diện tích min (px²)", minimum=0, maximum=1e8, step=10, decimals=1),
+        Param("max_area", "float", None, label="Diện tích max (px²)", minimum=0, maximum=1e8, step=100,
+              decimals=1, optional=True, tooltip="0 = không giới hạn"),
+        Param("exclude_border", "bool", False, label="Bỏ blob chạm biên ROI"),
+        Param("sort_by", "choice", "area", label="Sắp xếp", choices=("area", "x", "y")),
+        Param("max_blobs", "int", None, label="Giữ tối đa", minimum=0, maximum=100000, optional=True,
+              tooltip="0 = tất cả"),
+        Param("expected_count", "int", None, label="Số blob mong đợi", minimum=-1, maximum=100000, optional=True,
+              tooltip="-1 = không kiểm. Đặt 0 để kiểm 'không có khuyết tật' (PASS khi không tìm thấy blob nào)"),
+    )
 
-    def __init__(self, polarity: str = LIGHT, threshold_mode: str = "otsu", threshold: float = 128.0,
-                 softness: float = 0.0, connectivity: int = 8, min_area: float = 10.0,
-                 max_area: float | None = None, exclude_border: bool = False, sort_by: str = "area",
-                 max_blobs: int | None = None, expected_count: int | None = None):
-        if polarity not in (LIGHT, DARK):
-            raise ValueError('polarity phải là "light" hoặc "dark"')
-        if threshold_mode not in ("otsu", "fixed"):
-            raise ValueError('threshold_mode phải là "otsu" hoặc "fixed"')
-        if connectivity not in (4, 8):
-            raise ValueError("connectivity phải là 4 hoặc 8")
-        if sort_by not in ("area", "x", "y"):
-            raise ValueError('sort_by phải là "area", "x" hoặc "y"')
-        if softness < 0:
-            raise ValueError("softness phải ≥ 0")
-        if max_area is not None and max_area < min_area:
+    def _configure(self):
+        if self.max_area is not None and self.max_area < self.min_area:
             raise ValueError("max_area phải ≥ min_area")
-        self.polarity, self.threshold_mode, self.threshold = polarity, threshold_mode, float(threshold)
-        self.softness, self.connectivity = float(softness), int(connectivity)
-        self.min_area, self.max_area = float(min_area), max_area
-        self.exclude_border, self.sort_by = bool(exclude_border), sort_by
-        self.max_blobs, self.expected_count = max_blobs, expected_count
 
     def _process(self, image: np.ndarray, roi: ROI | None) -> ToolResult:
         mask = roi.mask(image.shape) if roi is not None else np.ones(image.shape, bool)

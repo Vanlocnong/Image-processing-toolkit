@@ -25,6 +25,7 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
+from ..core.params import Param
 from ..core.roi import ROI, RectROI, RotatedRectROI
 from ..core.tool import Graphic, Tool, ToolResult, draw_graphics
 
@@ -134,27 +135,21 @@ class CaliperTool(Tool):
     values["origin"] (pos của profile[0]). Không thấy cạnh thì success vẫn True, edges = [].
     """
     name = "Caliper"
-
-    def __init__(self, direction: str = "x", polarity: str = "any", filter_sigma: float = 1.0,
-                 contrast_threshold: float = 10.0, max_edges: int | None = None,
-                 mode: str = "edges", expected_width: float | None = None):
-        if direction not in ("x", "y"):
-            raise ValueError('direction phải là "x" hoặc "y"')
-        if polarity not in POLARITIES:
-            raise ValueError(f"polarity phải là một trong {POLARITIES}")
-        if mode not in ("edges", "pair"):
-            raise ValueError('mode phải là "edges" hoặc "pair"')
-        if filter_sigma < 0 or contrast_threshold < 0:
-            raise ValueError("filter_sigma và contrast_threshold phải >= 0")
-        if max_edges is not None and max_edges < 1:
-            raise ValueError("max_edges phải >= 1")
-        self.direction = direction
-        self.polarity = polarity
-        self.filter_sigma = filter_sigma
-        self.contrast_threshold = contrast_threshold
-        self.max_edges = max_edges
-        self.mode = mode
-        self.expected_width = expected_width
+    ROI_TYPES = (RectROI, RotatedRectROI)
+    PARAMS = (
+        Param("mode", "choice", "edges", label="Chế độ", choices=("edges", "pair"),
+              tooltip="edges: liệt kê cạnh · pair: đo bề rộng giữa hai cạnh ngược polarity"),
+        Param("direction", "choice", "x", label="Hướng quét", choices=("x", "y"),
+              tooltip="Rect: x = trái→phải, y = trên→dưới · ROI xoay: x = trục u (width), y = trục v"),
+        Param("polarity", "choice", "any", label="Polarity", choices=("any", DARK_TO_LIGHT, LIGHT_TO_DARK)),
+        Param("filter_sigma", "float", 1.0, label="Lọc Gauss σ (px)", minimum=0, maximum=10, step=0.1),
+        Param("contrast_threshold", "float", 10.0, label="Ngưỡng tương phản", minimum=0, maximum=65535,
+              decimals=1),
+        Param("max_edges", "int", None, label="Số cạnh tối đa", minimum=0, maximum=1000, optional=True,
+              tooltip="0 = không giới hạn"),
+        Param("expected_width", "float", None, label="Bề rộng kỳ vọng (px)", minimum=0, maximum=1e5,
+              optional=True, tooltip="Chỉ dùng ở mode pair. 0 = không dùng"),
+    )
 
     def _process(self, image: np.ndarray, roi: ROI | None) -> ToolResult:
         if roi is None:
@@ -238,7 +233,7 @@ class CaliperTool(Tool):
                 return float(x), float(y)
             return patch, float(scan[0]), to_xy, (float(other[0]), float(other[-1])), roi.corners()
 
-        raise TypeError(f"Caliper cần RectROI hoặc RotatedRectROI, nhận được {type(roi).__name__}")
+        raise TypeError(f"Caliper cần RectROI hoặc RotatedRectROI, nhận được {type(roi).__name__}")  # Tool.run đã chặn
 
     @staticmethod
     def _graphics(outline, to_xy, across, edges, width) -> list[Graphic]:

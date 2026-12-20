@@ -30,9 +30,10 @@ from typing import Callable
 
 import numpy as np
 
+from ..core.params import Param
 from ..core.roi import ROI, AnnulusROI, RectROI, RotatedRectROI
 from ..core.tool import Graphic, Tool, ToolResult, draw_graphics
-from .caliper import POLARITIES, CaliperTool
+from .caliper import DARK_TO_LIGHT, LIGHT_TO_DARK, POLARITIES, CaliperTool
 
 # =====================================================================================================
 # Tầng 1: hàm fit thuần NumPy
@@ -269,39 +270,37 @@ COLOR_INLIER = (60, 200, 80)
 COLOR_OUTLIER = (230, 60, 60)
 
 
-class _FinderBase(Tool):
-    """Phần chung của hai Finder: chạy từng caliper, chọn cạnh, đóng gói điểm."""
+def _finder_params(n_default: int, n_min: int, min_points_default: int, scan: tuple = ()) -> tuple[Param, ...]:
+    """Tham số chung của hai Finder. n_min: đường thẳng cần ≥ 2 điểm, đường tròn ≥ 3."""
+    return (
+        Param("n_calipers", "int", n_default, label="Số caliper", minimum=n_min, maximum=720),
+        *scan,
+        Param("caliper_width", "float", 5.0, label="Bề dày caliper (px)", minimum=1, maximum=1000, decimals=1,
+              tooltip="Số hàng lấy trung bình trong mỗi caliper"),
+        Param("polarity", "choice", "any", label="Polarity", choices=("any", DARK_TO_LIGHT, LIGHT_TO_DARK),
+              tooltip="Theo chiều quét. Vật sáng trên nền tối, CircleFinder quét outward gặp cạnh sáng→tối"),
+        Param("edge_pick", "choice", "strongest", label="Chọn cạnh", choices=EDGE_PICKS,
+              tooltip="strongest: tương phản lớn nhất · first: gặp đầu tiên theo chiều quét"),
+        Param("outliers", "choice", "ransac", label="Loại ngoại lai", choices=OUTLIER_MODES),
+        Param("inlier_tol", "float", 0.5, label="Ngưỡng inlier (px)", minimum=0.01, maximum=100, step=0.1),
+        Param("filter_sigma", "float", 1.0, label="Lọc Gauss σ (px)", minimum=0, maximum=10, step=0.1),
+        Param("contrast_threshold", "float", 10.0, label="Ngưỡng tương phản", minimum=0, maximum=65535,
+              decimals=1),
+        # Tham số kỹ thuật: không hiện trên viewer nhưng vẫn lưu vào JSON.
+        Param("min_points", "int", min_points_default, label="Số điểm tối thiểu", minimum=n_min, maximum=720,
+              hidden=True),
+        Param("ransac_iterations", "int", 100, label="Số vòng RANSAC", minimum=1, maximum=100000, hidden=True),
+        Param("seed", "int", 0, label="Seed ngẫu nhiên", minimum=0, maximum=2 ** 31 - 1, hidden=True),
+    )
 
-    def __init__(self, n_calipers, caliper_width, polarity, edge_pick, filter_sigma, contrast_threshold,
-                 outliers, inlier_tol, min_points, min_required, ransac_iterations, seed):
-        if n_calipers < min_required:
-            raise ValueError(f"n_calipers phải >= {min_required}")
-        if caliper_width < 1:
-            raise ValueError("caliper_width phải >= 1 px")
-        if polarity not in POLARITIES:
-            raise ValueError(f"polarity phải là một trong {POLARITIES}")
-        if edge_pick not in EDGE_PICKS:
-            raise ValueError(f"edge_pick phải là một trong {EDGE_PICKS}")
-        if outliers not in OUTLIER_MODES:
-            raise ValueError(f"outliers phải là một trong {OUTLIER_MODES}")
-        if inlier_tol <= 0:
-            raise ValueError("inlier_tol phải > 0")
-        if min_points < min_required:
-            raise ValueError(f"min_points phải >= {min_required}")
-        self.n_calipers = int(n_calipers)
-        self.caliper_width = float(caliper_width)
-        self.polarity = polarity
-        self.edge_pick = edge_pick
-        self.filter_sigma = filter_sigma
-        self.contrast_threshold = contrast_threshold
-        self.outliers = outliers
-        self.inlier_tol = float(inlier_tol)
-        self.min_points = int(min_points)
-        self.ransac_iterations = int(ransac_iterations)
-        self.seed = seed
-        # Dựng sớm để tham số sai (filter_sigma âm...) báo lỗi ngay ở __init__, như CaliperTool.
-        self._caliper = CaliperTool(direction="x", polarity=polarity, filter_sigma=filter_sigma,
-                                    contrast_threshold=contrast_threshold, mode="edges")
+
+class _FinderBase(Tool):
+    """Phần chung của hai Finder: chạy từng caliper, chọn cạnh, đóng gói điểm. Không đặt `name` ⇒ không đăng ký."""
+
+    def _configure(self):
+        # Caliper con dựng lại mỗi khi tham số đổi (set_params), để không bao giờ dùng giá trị cũ.
+        self._caliper = CaliperTool(direction="x", polarity=self.polarity, filter_sigma=self.filter_sigma,
+                                    contrast_threshold=self.contrast_threshold, mode="edges")
 
     def _measure(self, image, rois: list[RotatedRectROI]) -> list[dict | None]:
         """Chạy caliper trên từng ROI con, trả về điểm cạnh được chọn (hoặc None nếu không thấy cạnh)."""
@@ -383,13 +382,8 @@ class LineFinderTool(_FinderBase):
             points = [{x, y, residual, inlier, ...} | None] theo thứ tự caliper (−v → +v).
     """
     name = "LineFinder"
-
-    def __init__(self, n_calipers: int = 10, caliper_width: float = 5.0, polarity: str = "any",
-                 edge_pick: str = "strongest", filter_sigma: float = 1.0, contrast_threshold: float = 10.0,
-                 outliers: str = "ransac", inlier_tol: float = 0.5, min_points: int = 3,
-                 ransac_iterations: int = 100, seed: int = 0):
-        super().__init__(n_calipers, caliper_width, polarity, edge_pick, filter_sigma, contrast_threshold,
-                         outliers, inlier_tol, min_points, 2, ransac_iterations, seed)
+    ROI_TYPES = (RectROI, RotatedRectROI)
+    PARAMS = _finder_params(10, 2, 3)
 
     def caliper_rois(self, roi: RotatedRectROI) -> list[RotatedRectROI]:
         """N ROI con cùng góc, cùng bề rộng (chiều quét), xếp đều dọc trục v, không chồng lên nhau."""
@@ -458,16 +452,11 @@ class CircleFinderTool(_FinderBase):
             points = [{x, y, residual, inlier, ...} | None] theo thứ tự caliper.
     """
     name = "CircleFinder"
-
-    def __init__(self, n_calipers: int = 24, caliper_width: float = 5.0, polarity: str = "any",
-                 scan: str = "outward", edge_pick: str = "strongest", filter_sigma: float = 1.0,
-                 contrast_threshold: float = 10.0, outliers: str = "ransac", inlier_tol: float = 0.5,
-                 min_points: int = 5, ransac_iterations: int = 100, seed: int = 0):
-        super().__init__(n_calipers, caliper_width, polarity, edge_pick, filter_sigma, contrast_threshold,
-                         outliers, inlier_tol, min_points, 3, ransac_iterations, seed)
-        if scan not in ("outward", "inward"):
-            raise ValueError('scan phải là "outward" hoặc "inward"')
-        self.scan = scan
+    ROI_TYPES = (AnnulusROI,)
+    ROI_REQUIRED = True
+    PARAMS = _finder_params(24, 3, 5, scan=(
+        Param("scan", "choice", "outward", label="Chiều quét", choices=("outward", "inward"),
+              tooltip="outward: từ vòng trong ra vòng ngoài · inward: ngược lại"),))
 
     def caliper_angles(self, roi: AnnulusROI) -> np.ndarray:
         """Góc θk (độ) của từng caliper: giữa N cung con bằng nhau của [start, start + span]."""
@@ -485,8 +474,6 @@ class CircleFinderTool(_FinderBase):
         return out
 
     def _process(self, image, roi: ROI | None) -> ToolResult:
-        if not isinstance(roi, AnnulusROI):
-            raise TypeError(f"CircleFinder cần AnnulusROI, nhận được {type(roi).__name__}")
         subs = self.caliper_rois(roi)
         found = self._measure(image, subs)
         model, mask, pts, msg = self._fit(found, fit_circle_kasa, 3, circle_residuals, fit_circle)

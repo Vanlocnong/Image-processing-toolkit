@@ -43,8 +43,12 @@ Git và cách Python tìm module (venv, `pip install -e`, `sys.path`, `python -m
 
 ## Khái niệm cốt lõi
 
-- **ROI**: vùng ảnh cần xử lý (`RectROI`, `RotatedRectROI`, `CircleROI`, `AnnulusROI`; sau thêm polygon).
+- **ROI**: vùng ảnh cần xử lý (`RectROI`, `RotatedRectROI`, `CircleROI`, `AnnulusROI`, `PolygonROI`). Mọi ROI có
+  `contains`, `mask`, `transformed(T)` (dời/xoay theo vật), `to_dict`/`ROI.from_dict`.
 - **Tool**: nhận ảnh xám + ROI + tham số, trả về `ToolResult` (giá trị đo, pass/fail, tọa độ, overlay).
+  Tham số khai báo một lần trong `Tool.PARAMS` (kiểm tra, form viewer, JSON đều đọc từ đó); chỉ truyền theo tên.
+  Chi tiết: [docs/buoi10_chuan_hoa_tool_roi.md](docs/buoi10_chuan_hoa_tool_roi.md).
+- **Transform2D**: phép dời + xoay (+ phóng đều) `p' = s·R(θ)·p + t`, có `inverse()` và ghép `A @ B`.
 - **Pipeline**: chuỗi Tool chạy tuần tự (Giai đoạn 4).
 - **Fixture**: hệ tọa độ bám theo vật, bù lệch vị trí (Giai đoạn 4).
 
@@ -115,6 +119,7 @@ python -m vision_toolkit.gui.viewer samples\images\bar_slanted.png
 | Sửa ROI | kéo thân để dời, 8 tay nắm vuông để đổi cỡ (cạnh đối diện đứng yên), tay nắm tròn để xoay, hoặc gõ số |
 | Sửa vành khuyên | 2 tay nắm vuông trên tia giữa cung: bán kính trong/ngoài · 2 tay nắm tròn: hai đầu cung (kéo quanh tâm, đầu kia đứng yên) |
 | Chạy | F5 / nút Run. Mặc định tự chạy lại mỗi khi sửa ROI hoặc tham số |
+| Lưu / mở Tool + ROI | File → Lưu Tool + ROI… (Ctrl+S) / Mở Tool + ROI… (Ctrl+Shift+O): file JSON trong `vision_toolkit/jobs/` (có 3 file mẫu `vidu_*.json`) |
 
 Kết quả: cạnh tối→sáng xanh lá, sáng→tối đỏ, bề rộng vàng, khung ROI Tool đã dùng màu cam.
 Ở zoom ≥ 8× có lưới ranh giới pixel để thấy vị trí subpixel. Thanh dưới cùng hiện x, y và mức xám dưới con trỏ.
@@ -122,7 +127,7 @@ Kết quả: cạnh tối→sáng xanh lá, sáng→tối đỏ, bề rộng và
 Thiết kế: viewer không chứa thuật toán. Nó dựng Tool từ `gui/tool_registry.py`, gọi `tool.run(image, roi)`,
 rồi vẽ `ToolResult.graphics` (nét vector, tọa độ ảnh). Ảnh đặt lệch (−0.5, −0.5) trong scene để tọa độ scene
 trùng tọa độ ảnh (tâm pixel là số nguyên). Hình học ROI khi kéo chuột nằm ở `gui/roi_edit.py`, thuần Python.
-Thêm Tool vào viewer = thêm một `ToolSpec` trong `tool_registry.py`.
+Thêm Tool vào viewer = thêm một `ToolSpec` trong `tool_registry.py` (tham số tự đọc từ `Tool.PARAMS`).
 
 ![Sơ đồ viewer](docs/images/viewer_concept.png)
 

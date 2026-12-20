@@ -16,6 +16,9 @@ Tool chậm (Pattern Match ảnh lớn) sau này sẽ cần chạy ở luồng p
 
 Tool cần mẫu (PatternMatch, buổi 7): nút "Train mẫu từ ROI" cắt vùng ROI hiện tại thành mẫu (giữ trong
 MainWindow.template), sau đó ROI là vùng tìm. Thuật toán cắt mẫu vẫn nằm trong tools/pattern_match.py.
+
+Lưu / mở Tool + ROI (buổi 10): File → "Lưu Tool + ROI…" ghi một file JSON (tham số, ROI, mẫu nếu có) bằng
+io/tool_file.py. Mở lại thì viewer chỉ việc chọn tool, điền form, đặt ROI. Định dạng file nằm ở io/, không ở GUI.
 """
 from __future__ import annotations
 
@@ -31,14 +34,18 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDockWidget, 
 
 from ..core.tool import Graphic, ToolResult
 from ..io.image_source import load_gray
+from ..io.tool_file import load_tool, save_tool
 from ..tools.pattern_match import train_template
 from . import roi_edit as re_
 from .image_view import ImageView
 from .qt_image import gray_to_qimage
 from .profile_plot import ProfilePlot
-from .tool_registry import TOOLS, Param, ToolSpec
+from ..core.params import Param
+from .tool_registry import TOOLS, ToolSpec
 
 SAMPLES_DIR = Path(__file__).resolve().parents[2] / "samples" / "images"
+JOBS_DIR = Path(__file__).resolve().parents[1] / "jobs"
+TOOL_FILTER = "Tool + ROI (*.json);;Tất cả (*)"
 IMAGE_FILTER = "Ảnh (*.png *.bmp *.tif *.tiff *.jpg *.jpeg);;Tất cả (*)"
 ROI_LABELS = {re_.RECT: "Rect (thẳng trục)", re_.ROTATED: "RotatedRect (xoay)", re_.ANNULUS: "Annulus (vành khuyên)"}
 
@@ -68,7 +75,7 @@ class ParamForm(QWidget):
                     w.setDecimals(p.decimals)
                 w.setRange(p.minimum, p.maximum)
                 w.setSingleStep(p.step)
-                if p.none_at_minimum:
+                if p.optional:
                     w.setSpecialValueText(p.none_text)   # hiện chữ này khi giá trị = minimum
                 w.setValue(p.minimum if p.default is None else p.default)
                 w.valueChanged.connect(on_change)
@@ -88,7 +95,7 @@ class ParamForm(QWidget):
                 out[p.name] = w.isChecked()
                 continue
             v = w.value()
-            out[p.name] = None if p.none_at_minimum and v == p.minimum else v
+            out[p.name] = None if p.optional and v == p.minimum else v
         return out
 
     def set_value(self, name: str, value):
@@ -222,6 +229,8 @@ class MainWindow(QMainWindow):
         self.last_result: ToolResult | None = None
         self.template: np.ndarray | None = None          # mẫu đã train (PatternMatch)
         self.template_box: tuple[float, float, float, float] | None = None   # (x0, y0, x1, y1) vùng đã train
+        self.hidden_params: dict = {}     # tham số không có ô nhập (seed...) đọc từ file: giữ lại khi chạy/lưu
+        self._loading = False             # đang điền form từ file: tạm không tự chạy sau từng ô
 
         self.view = ImageView()
         self.setCentralWidget(self.view)
@@ -323,6 +332,9 @@ class MainWindow(QMainWindow):
             for f in sorted(SAMPLES_DIR.glob("*.png")):
                 sm.addAction(f.name, lambda f=f: self.open_image(f))
         m.addSeparator()
+        self._action(m, "Lưu Tool + ROI…", QKeySequence.StandardKey.Save, self.save_tool_dialog)
+        self._action(m, "Mở Tool + ROI…", "Ctrl+Shift+O", self.load_tool_dialog)
+        m.addSeparator()
         self._action(m, "Thoát", QKeySequence.StandardKey.Quit, self.close)
 
         v = self.menuBar().addMenu("&Xem")
@@ -392,6 +404,7 @@ class MainWindow(QMainWindow):
 
     def _select_tool(self, name: str):
         spec = TOOLS[name]
+        self.hidden_params = {}
         if self.form is not None:
             self.form.setParent(None)
             self.form.deleteLater()
@@ -426,7 +439,7 @@ class MainWindow(QMainWindow):
         self._maybe_run()
 
     def _maybe_run(self):
-        if self.auto_run.isChecked() and self.image is not None and self.view.roi is not None:
+        if not self._loading and self.auto_run.isChecked() and self.image is not None and self.view.roi is not None:
             self.run_tool()
 
     def run_tool(self) -> ToolResult | None:
@@ -442,14 +455,80 @@ class MainWindow(QMainWindow):
         if spec.trainable and self.template is None:
             self._show_error("Chưa có mẫu: vẽ ROI chữ nhật quanh vật mẫu rồi bấm \"Train mẫu từ ROI\"")
             return None
-        try:
-            tool = spec.create(self.form.values(), template=self.template)
-        except (ValueError, TypeError) as exc:     # tham số sai: Tool báo ngay ở __init__
-            self._show_error(f"Tham số không hợp lệ: {exc}")
+        tool = self._build_tool()
+        if tool is None:
             return None
         result = tool.run(self.image, roi.to_roi() if roi else None)
         self.show_result(result)
         return result
+
+    def _build_tool(self):
+        """Dựng Tool từ form (+ tham số ẩn đọc từ file). Tham số sai thì báo lỗi, trả None."""
+        try:
+            return self.spec().create({**self.hidden_params, **self.form.values()}, template=self.template)
+        except (ValueError, TypeError) as exc:     # tham số sai: Tool báo ngay ở __init__
+            self._show_error(f"Tham số không hợp lệ: {exc}")
+            return None
+
+    # ------------------------------------------------------------------ lưu / mở Tool + ROI
+
+    def save_tool_dialog(self):
+        JOBS_DIR.mkdir(exist_ok=True)
+        path, _ = QFileDialog.getSaveFileName(self, "Lưu Tool + ROI", str(JOBS_DIR / f"{self.spec().name}.json"),
+                                              TOOL_FILTER)
+        if path:
+            self.save_tool_file(path)
+
+    def load_tool_dialog(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Mở Tool + ROI", str(JOBS_DIR), TOOL_FILTER)
+        if path:
+            self.load_tool_file(path)
+
+    def save_tool_file(self, path) -> bool:
+        if self.spec().trainable and self.template is None:
+            self._show_error("Chưa có mẫu để lưu: Train mẫu trước")
+            return False
+        tool = self._build_tool()
+        if tool is None:
+            return False
+        roi = self.view.roi.to_roi() if self.view.roi is not None else None
+        save_tool(path, tool, roi, str(self.path) if self.path else None)
+        self.statusBar().showMessage(f"Đã lưu {tool.name} + ROI vào {path}")
+        return True
+
+    def load_tool_file(self, path) -> bool:
+        """Mở file: chọn tool, điền form, đặt mẫu + ROI. Mọi kiểm tra (tham số, loại ROI) do io/core làm."""
+        try:
+            tool, roi, info = load_tool(path)
+            if tool.name not in TOOLS:
+                raise ValueError(f"Viewer chưa có Tool {tool.name}")
+            shape = re_.RoiShape.from_roi(roi) if roi is not None else None
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            QMessageBox.warning(self, "Không mở được file Tool", str(exc))
+            self.statusBar().showMessage(f"Không mở được file Tool: {exc}")
+            return False
+        self._loading = True
+        try:
+            self.tool_combo.setCurrentText(tool.name)          # → _select_tool: form mới, hidden_params = {}
+            spec = self.spec()
+            shown = {p.name for p in spec.params}
+            params = tool.get_params()
+            for name in shown:
+                self.form.set_value(name, params[name])
+            self.hidden_params = {k: v for k, v in params.items() if k not in shown}
+            if spec.trainable:
+                self._set_template(tool.template, None)
+            img = info.get("image")
+            if self.image is None and img and Path(img).is_file():
+                self.open_image(img)
+            if shape is not None:
+                self.roi_editor.set_kind(shape.kind)
+                self.view.set_roi(shape)
+        finally:
+            self._loading = False
+        self.statusBar().showMessage(f"Đã mở {tool.name} từ {path}")
+        self._maybe_run()
+        return True
 
     def train_from_roi(self) -> bool:
         """Cắt vùng ROI chữ nhật hiện tại thành mẫu. Sau đó vẽ ROI mới làm vùng tìm."""
@@ -467,15 +546,20 @@ class MainWindow(QMainWindow):
             self._show_error(str(exc))
             return False
         x, y, w, h = core_roi.clipped_bbox(self.image.shape)
-        self.template_box = (x - 0.5, y - 0.5, x + w - 0.5, y + h - 0.5)
-        th, tw = self.template.shape
-        pix = QPixmap.fromImage(gray_to_qimage(self.template)).scaled(
-            self.template_thumb.size(), Qt.AspectRatioMode.KeepAspectRatio)
-        self.template_thumb.setPixmap(pix)
-        self.template_info.setText(f"{tw}×{th} px tại ({x}, {y}). Giờ vẽ ROI vùng tìm rồi Run.")
+        self._set_template(self.template, (x - 0.5, y - 0.5, x + w - 0.5, y + h - 0.5))
         self.statusBar().showMessage("Đã train mẫu. Vẽ ROI vùng tìm (mẫu phải nằm trọn trong đó) hoặc xóa ROI.")
         self._maybe_run()
         return True
+
+    def _set_template(self, template: np.ndarray, box):
+        """Giữ mẫu + hiện ảnh thu nhỏ. box = khung đã train (None khi mẫu đọc từ file)."""
+        self.template, self.template_box = template, box
+        th, tw = template.shape
+        pix = QPixmap.fromImage(gray_to_qimage(template)).scaled(
+            self.template_thumb.size(), Qt.AspectRatioMode.KeepAspectRatio)
+        self.template_thumb.setPixmap(pix)
+        where = f"tại ({box[0] + 0.5:.0f}, {box[1] + 0.5:.0f})" if box else "(từ file)"
+        self.template_info.setText(f"{tw}×{th} px {where}. Giờ vẽ ROI vùng tìm rồi Run.")
 
     def _template_graphic(self) -> list[Graphic]:
         """Khung xám mờ đánh dấu chỗ đã train mẫu (chỉ để nhìn, không phải kết quả)."""
