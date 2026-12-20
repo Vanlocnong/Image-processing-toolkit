@@ -41,8 +41,9 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from ..core.params import Param
 from ..core.roi import ROI, bilinear
-from ..core.tool import Graphic, Tool, ToolResult, draw_graphics
+from ..core.tool import Graphic, Tool, ToolResult, decode_image, draw_graphics, encode_image
 
 COLOR_MATCH = (60, 200, 80)
 COLOR_WEAK = (230, 160, 40)
@@ -433,37 +434,55 @@ class PatternMatchTool(Tool):
     REFINE_RADIUS = 3          # px, cửa sổ tìm quanh vị trí dự đoán khi xuống một cấp
     COARSE_MARGIN = 0.15       # ngưỡng ứng viên ở cấp đỉnh = min_score − 0.15 (cấp thô điểm hơi thấp hơn)
 
-    def __init__(self, template: np.ndarray | None = None, min_score: float = 0.7, max_results: int = 1,
-                 min_distance: float | None = None, subpixel: str = "quad2d",
-                 expected_count: int | None = None, angle_min: float = 0.0, angle_max: float = 0.0,
-                 levels: int | None = None, smooth_sigma: float = 1.0):
+    PARAMS = (
+        Param("min_score", "float", 0.7, label="Điểm tối thiểu", minimum=-1, maximum=1, step=0.05, decimals=3,
+              tooltip="NCC ∈ [−1, 1]; 1 = giống hệt (sai khác sáng/tối tuyến tính vẫn = 1)"),
+        Param("max_results", "int", 1, label="Số kết quả tối đa", minimum=1, maximum=1000),
+        Param("min_distance", "float", None, label="Khoảng cách tối thiểu (px)", minimum=0, maximum=1e5,
+              decimals=1, optional=True, none_text="Tự động",
+              tooltip="Giữa hai kết quả. 0 = tự động (nửa cạnh ngắn của mẫu)"),
+        Param("subpixel", "choice", "quad2d", label="Subpixel", choices=SUBPIXEL_MODES,
+              tooltip="quad2d: mặt bậc hai 3×3 · parabola: parabol riêng x, y · none: vị trí nguyên"),
+        Param("expected_count", "int", None, label="Số kết quả mong đợi", minimum=-1, maximum=1000, optional=True,
+              tooltip="-1 = không kiểm (PASS khi thấy ≥ 1)"),
+        Param("angle_min", "float", 0.0, label="Góc nhỏ nhất (°)", minimum=-360, maximum=360, step=5, decimals=1,
+              tooltip="Khoảng góc tìm. 0..0 = không xoay (nhanh nhất). −180..180 = mọi hướng"),
+        Param("angle_max", "float", 0.0, label="Góc lớn nhất (°)", minimum=-360, maximum=360, step=5, decimals=1,
+              tooltip="> 0 = vật quay thuận chiều kim đồng hồ so với lúc train"),
+        Param("levels", "int", None, label="Số cấp pyramid", minimum=0, maximum=MAX_LEVELS, optional=True,
+              none_text="Tự động",
+              tooltip="0 = tự chọn (mẫu ở cấp đỉnh còn ≥ 12 px) · 1 = không dùng pyramid (chậm, để so sánh)"),
+        Param("smooth_sigma", "float", 1.0, label="Làm mờ σ (px)", minimum=0, maximum=5, step=0.25,
+              tooltip="Làm mờ cả ảnh và mẫu trước khi so: giảm lệch góc do nội suy mẫu xoay. 0 = tắt"),
+    )
+
+    def __init__(self, template: np.ndarray | None = None, **params):
+        """template không phải "tham số" (không chỉnh bằng ô số được) mà là dữ liệu đã DẠY: truyền riêng."""
         if template is None:
             raise ValueError("Chưa có mẫu: train mẫu trước (train_template)")
         template = np.asarray(template)
         if template.ndim != 2 or template.shape[0] < 3 or template.shape[1] < 3:
             raise ValueError("Mẫu phải là ảnh xám 2D, tối thiểu 3×3")
-        if not -1.0 <= min_score <= 1.0:
-            raise ValueError("min_score phải trong [−1, 1]")
-        if max_results < 1:
-            raise ValueError("max_results phải ≥ 1")
-        if subpixel not in SUBPIXEL_MODES:
-            raise ValueError(f"subpixel phải là một trong {SUBPIXEL_MODES}")
-        if angle_max < angle_min:
-            raise ValueError("angle_max phải ≥ angle_min")
-        if levels is not None and not 1 <= levels <= MAX_LEVELS:
-            raise ValueError(f"levels phải trong 1..{MAX_LEVELS} (hoặc None = tự chọn)")
         self.template = template
-        self.min_score, self.max_results = float(min_score), int(max_results)
-        h, w = template.shape
-        self.min_distance = float(min_distance) if min_distance else min(h, w) / 2
-        self.subpixel, self.expected_count = subpixel, expected_count
-        self.angle_min, self.angle_max = float(angle_min), float(angle_max)
-        self.levels = levels
-        if smooth_sigma < 0:
-            raise ValueError("smooth_sigma phải ≥ 0")
-        self.smooth_sigma = float(smooth_sigma)
+        super().__init__(**params)
+
+    def _configure(self):
+        if self.angle_max < self.angle_min:
+            raise ValueError("angle_max phải ≥ angle_min")
+        h, w = self.template.shape
+        # Giá trị DÙNG khi chạy (suy ra), tách khỏi tham số min_distance để get_params() vẫn trả None = "tự động".
+        self._min_distance = self.min_distance if self.min_distance else min(h, w) / 2
         self.rotates = self.angle_max > self.angle_min
         self.full_circle = self.angle_max - self.angle_min >= 360 - 1e-9
+
+    def _get_state(self) -> dict:
+        return {"template": encode_image(self.template)}
+
+    @classmethod
+    def _from_parts(cls, params, state):
+        if "template" not in state:
+            raise ValueError("File thiếu mẫu (state.template) của PatternMatch")
+        return cls(template=decode_image(state["template"]), **params)
 
     # ---------------------------------------------------------------------------------------------
     def _prepare(self, n_levels: int) -> list[_Level]:
@@ -525,7 +544,7 @@ class PatternMatchTool(Tool):
                 best_idx[better] = k
         coarse_thr = self.min_score - self.COARSE_MARGIN if n_levels > 1 else self.min_score
         n_cand = self.max_results if n_levels == 1 else 3 * self.max_results + 3
-        peaks = find_peaks(best_map, coarse_thr, n_cand, max(self.min_distance / 2 ** top, 1.0))
+        peaks = find_peaks(best_map, coarse_thr, n_cand, max(self._min_distance / 2 ** top, 1.0))
         cands = [(u + canvas[2], v + canvas[3], float(angles[best_idx[v, u]]), s) for v, u, s in peaks]
 
         # ---- 2. đi xuống từng cấp: 3 góc × cửa sổ nhỏ quanh vị trí dự đoán --------------------
@@ -585,7 +604,7 @@ class PatternMatchTool(Tool):
         final.sort(key=lambda m: -m[3])
         kept = []
         for f in final:
-            if all(np.hypot(f[0] - k[0], f[1] - k[1]) >= self.min_distance for k in kept):
+            if all(np.hypot(f[0] - k[0], f[1] - k[1]) >= self._min_distance for k in kept):
                 kept.append(f)
         best_score = kept[0][3] if kept else (float(best_map.max()) if best_map.size else -1.0)
         kept = [k for k in kept if k[3] >= self.min_score][:self.max_results]

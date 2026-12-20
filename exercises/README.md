@@ -35,5 +35,7 @@ Danh sách:
 | 8 | `bt2_goc_trung_binh_ve_0`: vật quanh 180°, góc trung bình ra ~0° | vừa |
 | 9 | `bt1_chay_rieng_thi_dung`: chạy riêng thì đúng, import vào thì sai | nhỏ |
 | 9 | `bt2_xung_dot_merge`: gỡ xung đột merge trong repo nháp (cần git) | vừa |
+| 10 | `bt1_roi_ve_sai_cho`: trả điểm về hệ train thì lệch khi vật xoay | nhỏ |
+| 10 | `bt2_hai_tool_chung_tham_so`: hai Blob tool dùng chung một min_area | vừa |
 
 Quy ước: tự tìm trước, bí thì hỏi. Lời giải và nguyên nhân gốc được ghi vào slide của buổi đó sau khi bạn làm xong.

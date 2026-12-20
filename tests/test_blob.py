@@ -122,7 +122,7 @@ def test_ring_has_one_hole_and_exact_area():
 def test_dark_polarity_same_result():
     shapes = [{"kind": "disc", "cx": 100.3, "cy": 80.7, "r": 20}, {"kind": "disc", "cx": 220, "cy": 150, "r": 25}]
     light = BlobTool(softness=160, threshold_mode="fixed", threshold=120, sort_by="x").run(make_blobs(shapes))
-    dark = BlobTool("dark", softness=160, threshold_mode="fixed", threshold=120, sort_by="x").run(
+    dark = BlobTool(polarity="dark", softness=160, threshold_mode="fixed", threshold=120, sort_by="x").run(
         make_blobs(shapes, dark_on_light=True))
     for a, b in zip(light["blobs"], dark["blobs"]):
         assert a["area"] == pytest.approx(b["area"], abs=1.5)
@@ -213,7 +213,7 @@ def test_sample_parts_png_ground_truth():
     import json
     gt = json.loads(open("samples/images/ground_truth.json", encoding="utf-8").read())["parts"]["items"]
     img = cv2.imread("samples/images/parts.png", cv2.IMREAD_GRAYSCALE)
-    r = BlobTool("dark", threshold_mode="fixed", threshold=120, softness=160, min_area=20,
+    r = BlobTool(polarity="dark", threshold_mode="fixed", threshold=120, softness=160, min_area=20,
                  exclude_border=True).run(img)
     assert r["count"] == 5
     assert sorted(b["reject"] for b in r["rejected"]) == ["chạm biên", "nhỏ"]

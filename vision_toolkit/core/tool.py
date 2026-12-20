@@ -3,21 +3,35 @@
 Mỗi Tool nhận: ảnh xám + ROI (tùy chọn) + tham số (truyền vào __init__),
 và trả về ToolResult có cấu trúc: giá trị đo, pass/fail, tọa độ, overlay debug.
 
-Cách viết Tool mới:
+Cách viết Tool mới (chuẩn hóa ở buổi 10):
+
     class MyTool(Tool):
-        name = "MyTool"
+        name = "MyTool"                                   # tên duy nhất, dùng trong file JSON
+        ROI_TYPES = (RectROI, RotatedRectROI)             # loại ROI nhận được; () = mọi loại
+        PARAMS = (
+            Param("sigma", "float", 1.0, label="σ (px)", minimum=0, maximum=10),
+            Param("mode", "choice", "edges", choices=("edges", "pair")),
+        )
+        def _configure(self): ...                         # (tùy chọn) kiểm tra chéo + tính sẵn từ tham số
         def _process(self, image, roi) -> ToolResult: ...
+
+    MyTool(sigma=2)              # tham số chỉ truyền theo TÊN; sai tên / sai khoảng ⇒ lỗi ngay ở đây
+    tool.set_params(sigma=3)     # đổi tham số sau khi tạo: kiểm tra lại, sai thì giữ nguyên giá trị cũ
+    tool.get_params()            # {"sigma": 3.0, "mode": "edges"}
+    Tool.from_dict(tool.to_dict())   # lưu / nạp JSON
 """
 from __future__ import annotations
 
+import base64
 import time
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
-from typing import Any
+from dataclasses import asdict, dataclass, field, is_dataclass
+from typing import Any, ClassVar
 
 import cv2
 import numpy as np
 
+from .params import Param
 from .roi import ROI
 
 
@@ -55,20 +69,186 @@ class ToolResult:
     def __getitem__(self, key: str) -> Any:
         return self.values[key]
 
+    def to_dict(self, arrays: bool = False) -> dict:
+        """Dict thuần (ghi JSON được) để log kết quả. Bỏ overlay (ảnh).
+
+        arrays=False: bỏ các mảng dài (profile, histogram...) vì log CSV/JSON mỗi lần chạy không cần.
+        """
+        return {"tool": self.tool_name, "success": self.success, "passed": self.passed,
+                "message": self.message, "elapsed_ms": round(self.elapsed_ms, 3),
+                "values": jsonable(self.values, arrays), "points": jsonable(self.points, arrays)}
+
+
+def jsonable(obj: Any, arrays: bool = True) -> Any:
+    """Đổi đệ quy kiểu numpy / tuple / dataclass sang kiểu JSON (float, int, list, dict, str, None).
+
+    json.dumps không biết np.float64, np.ndarray: phải đổi trước. Mảng numpy nhiều hơn 16 phần tử bị bỏ
+    (thành None) khi arrays=False.
+    """
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            if not arrays and isinstance(v, np.ndarray) and v.size > 16:
+                continue
+            out[str(k)] = jsonable(v, arrays)
+        return out
+    if isinstance(obj, (list, tuple)):
+        return [jsonable(v, arrays) for v in obj]
+    if isinstance(obj, np.ndarray):
+        return jsonable(obj.tolist(), arrays)
+    if isinstance(obj, np.generic):
+        return obj.item()
+    if isinstance(obj, ROI):                       # trước dataclass: ROI cũng là dataclass nhưng cần thêm "type"
+        return obj.to_dict()
+    if is_dataclass(obj) and not isinstance(obj, type):
+        return jsonable(asdict(obj), arrays)
+    return obj
+
+
+def encode_image(img: np.ndarray) -> str:
+    """Ảnh 2D → chuỗi base64 của file PNG (nén không mất dữ liệu, giữ được uint16). Để nhét ảnh mẫu vào JSON."""
+    ok, buf = cv2.imencode(".png", np.ascontiguousarray(img))
+    if not ok:
+        raise ValueError("Không mã hóa được ảnh sang PNG")
+    return base64.b64encode(buf.tobytes()).decode("ascii")
+
+
+def decode_image(text: str) -> np.ndarray:
+    img = cv2.imdecode(np.frombuffer(base64.b64decode(text), np.uint8), cv2.IMREAD_UNCHANGED)
+    if img is None:
+        raise ValueError("Chuỗi base64 không phải ảnh PNG hợp lệ")
+    return img
+
 
 class Tool(ABC):
-    name: str = "Tool"
+    """Lớp cơ sở của mọi Tool.
 
+    Ba thuộc tính LỚP (ClassVar: khai báo một lần cho cả loại Tool, không phải cho từng đối tượng):
+        name       tên, cũng là khóa trong sổ đăng ký Tool._registry (from_dict tra tên → lớp)
+        PARAMS     danh sách Param: nguồn duy nhất về tham số (mặc định, khoảng hợp lệ, nhãn GUI)
+        ROI_TYPES  các lớp ROI nhận được; () = mọi loại. ROI_REQUIRED = True nếu bắt buộc có ROI.
+
+    Giá trị tham số lưu thành thuộc tính ĐỐI TƯỢNG (self.sigma...), mỗi Tool một bản riêng.
+    """
+    name: ClassVar[str] = "Tool"
+    PARAMS: ClassVar[tuple[Param, ...]] = ()
+    ROI_TYPES: ClassVar[tuple[type, ...]] = ()
+    ROI_REQUIRED: ClassVar[bool] = False
+    _registry: ClassVar[dict[str, type["Tool"]]] = {}
+
+    def __init_subclass__(cls, **kw):
+        """Chạy khi Python đọc xong định nghĩa một lớp con: tự đăng ký nếu lớp đó tự đặt `name`.
+        (_FinderBase không đặt name ⇒ không đăng ký: nó chỉ là phần chung, không chạy riêng được.)"""
+        super().__init_subclass__(**kw)
+        if "name" in cls.__dict__:
+            if cls.name in Tool._registry and Tool._registry[cls.name] is not cls:
+                raise TypeError(f"Trùng tên Tool {cls.name!r}")
+            Tool._registry[cls.name] = cls
+        names = [p.name for p in cls.PARAMS]
+        if len(names) != len(set(names)):
+            raise TypeError(f"{cls.__name__}: PARAMS có tên trùng nhau")
+
+    def __init__(self, **params):
+        """Chỉ nhận tham số theo tên (keyword). Vì sao: thứ tự trong PARAMS có thể đổi khi thêm tham số;
+        gọi BlobTool("dark") thì "dark" là tham số nào phụ thuộc thứ tự đó, còn BlobTool(polarity="dark") thì không."""
+        for p in self.PARAMS:                     # gán mặc định trước, rồi set_params kiểm tra + ghi đè
+            setattr(self, p.name, p.default)
+        self.set_params(**params)
+
+    # --- tham số ---------------------------------------------------------------------------------
+    @classmethod
+    def param(cls, name: str) -> Param:
+        for p in cls.PARAMS:
+            if p.name == name:
+                return p
+        raise KeyError(name)
+
+    @classmethod
+    def defaults(cls) -> dict:
+        return {p.name: p.default for p in cls.PARAMS}
+
+    def get_params(self) -> dict:
+        return {p.name: getattr(self, p.name) for p in self.PARAMS}
+
+    def set_params(self, **params) -> None:
+        """Đổi một hoặc nhiều tham số. Kiểu "giao dịch": kiểm tra xong TẤT CẢ mới áp dụng; nếu _configure
+        báo lỗi (kiểm tra chéo, vd angle_max < angle_min) thì trả lại giá trị cũ. Tool không bao giờ bị kẹt
+        ở trạng thái nửa cũ nửa mới."""
+        known = {p.name: p for p in self.PARAMS}
+        unknown = [k for k in params if k not in known]
+        if unknown:
+            raise TypeError(f"{self.name} không có tham số {unknown}. Có: {list(known)}")
+        new = {k: known[k].validate(v) for k, v in params.items()}
+        old = self.get_params()
+        for k, v in new.items():
+            setattr(self, k, v)
+        try:
+            self._configure()
+        except Exception:
+            for k, v in old.items():
+                setattr(self, k, v)
+            self._configure()
+            raise
+
+    def _configure(self) -> None:
+        """Lớp con ghi đè: kiểm tra liên quan nhiều tham số + tính sẵn những thứ suy ra từ tham số.
+        Được gọi sau mỗi lần tham số đổi."""
+
+    # --- lưu / nạp -------------------------------------------------------------------------------
+    def to_dict(self) -> dict:
+        """{"tool": "Caliper", "params": {...}, "state": {...}}. state = dữ liệu đã "dạy" (mẫu của PatternMatch)."""
+        d = {"tool": self.name, "params": jsonable(self.get_params())}
+        state = self._get_state()
+        if state:
+            d["state"] = state
+        return d
+
+    @staticmethod
+    def from_dict(d: dict) -> "Tool":
+        cls = Tool._registry.get(d.get("tool"))
+        if cls is None:
+            raise ValueError(f"Không biết Tool {d.get('tool')!r}. Có: {sorted(Tool._registry)}")
+        return cls._from_parts(d.get("params", {}), d.get("state", {}))
+
+    @classmethod
+    def _from_parts(cls, params: dict, state: dict) -> "Tool":
+        return cls(**params)
+
+    def _get_state(self) -> dict:
+        return {}
+
+    def __repr__(self) -> str:
+        ps = ", ".join(f"{k}={v!r}" for k, v in self.get_params().items())
+        return f"{type(self).__name__}({ps})"
+
+    # --- chạy ------------------------------------------------------------------------------------
     def run(self, image: np.ndarray, roi: ROI | None = None) -> ToolResult:
-        """Điểm vào chung: kiểm tra input, đo thời gian, bắt lỗi."""
+        """Điểm vào chung: kiểm tra ảnh + loại ROI, đo thời gian, bắt lỗi."""
         t0 = time.perf_counter()
         try:
             image = self.validate_image(image)
+            self.check_roi(roi)
             result = self._process(image, roi)
         except Exception as exc:  # lỗi của tool không làm sập cả pipeline
             result = ToolResult(self.name, success=False, message=f"{type(exc).__name__}: {exc}")
         result.elapsed_ms = (time.perf_counter() - t0) * 1000
         return result
+
+    @classmethod
+    def accepts(cls, roi_type: type) -> bool:
+        return not cls.ROI_TYPES or issubclass(roi_type, cls.ROI_TYPES)
+
+    def check_roi(self, roi: ROI | None) -> None:
+        """Một chỗ duy nhất kiểm tra loại ROI (trước đây mỗi Tool tự isinstance, thông báo mỗi nơi một kiểu)."""
+        wanted = " hoặc ".join(c.__name__ for c in self.ROI_TYPES)
+        if roi is None:
+            if self.ROI_REQUIRED:
+                raise TypeError(f"{self.name} cần ROI loại {wanted}")
+            return
+        if not isinstance(roi, ROI):
+            raise TypeError(f"roi phải là một ROI, nhận được {type(roi).__name__}")
+        if not self.accepts(type(roi)):
+            raise TypeError(f"{self.name} cần {wanted}, nhận được {type(roi).__name__}")
 
     @staticmethod
     def validate_image(image: np.ndarray) -> np.ndarray:
