@@ -151,6 +151,7 @@ Nhận xét thẳng:
 ![Ảnh có vết bẩn: bước vet_ban KHÔNG ĐẠT, bấm dòng để xem chi tiết blob + histogram](images/viewer_pipeline_vet_ban.png)
 
 - Menu **Pipeline**: Mở (Ctrl+Shift+P), Chạy (F6), Train lại Fixture trên ảnh này, Lưu, Đóng.
+- **Train lại chỉ dùng trên ảnh train** (hoặc ảnh vật đặt đúng chỗ như ảnh train). Lý do: Train lại đo lại pose_train trên ảnh đang mở, còn ROI các bước giữ nguyên tọa độ vẽ trên ảnh train. Trên ảnh lệch, ROI không trùm lên vật nên tool không thấy gì, viewer báo "Không train được" kèm tên ảnh train, và pose_train cũ giữ nguyên (train là giao dịch trọn gói). Giống VisionPro: train trên ảnh chuẩn, không train trên ảnh sản xuất.
 - Khung **Pipeline** (trái): từng bước, trạng thái `OK / KHÔNG ĐẠT / LỖI / BỎ QUA`, tóm tắt, tool + fixture dùng.
   Bấm một dòng ⇒ bảng Kết quả bên phải hiện chi tiết bước đó (dùng lại bảng của từng tool, đồ thị histogram/profile).
 - ROI đã dời vẽ **xanh lơ** kèm tên bước; mỗi Fixture vẽ trục **đỏ = x**, **lục = y** tại điểm mốc.

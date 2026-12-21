@@ -399,3 +399,23 @@ def test_load_bad_pipeline_file_does_not_crash(win, app, tmp_path, monkeypatch):
     p.write_text('{"format": "vision_toolkit.tool"}', encoding="utf-8")
     assert not win.load_pipeline_file(p)
     assert shown and "Pipeline" in shown[0] and win.pipeline is None
+
+
+def test_retrain_on_shifted_image_explains_why(win, app, monkeypatch):
+    """Bấm "Train lại" khi đang mở ảnh lệch: không train, báo rõ lý do + tên ảnh train; train.png vẫn train được."""
+    from pathlib import Path
+    from PySide6.QtWidgets import QMessageBox
+    shown = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: shown.append(a[2]))
+    root = Path(__file__).resolve().parents[1]
+    assert win.load_pipeline_file(root / "vision_toolkit" / "jobs" / "buoi11_tam_chi_tiet.json")
+    old = {s.name: s.fixture.train_pose for s in win.pipeline.steps if hasattr(s, "sources")}
+    win.open_image(root / "samples" / "plate" / "lech_4_xoay_lon.png")
+    assert not win.train_pipeline()
+    assert shown and "ảnh train" in shown[0] and "train.png" in shown[0] and "lech_4_xoay_lon.png" in shown[0]
+    # pose_train cũ giữ nguyên, ảnh lệch vẫn chạy ĐẠT
+    assert {s.name: s.fixture.train_pose for s in win.pipeline.steps if hasattr(s, "sources")} == old
+    win.run_pipeline()
+    assert win.pipeline_result.passed
+    win.open_image(root / "samples" / "plate" / "train.png")
+    assert win.train_pipeline() and win.pipeline_result.passed

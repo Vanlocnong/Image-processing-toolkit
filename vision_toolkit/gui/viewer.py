@@ -244,6 +244,7 @@ class MainWindow(QMainWindow):
         self.hidden_params: dict = {}     # tham số không có ô nhập (seed...) đọc từ file: giữ lại khi chạy/lưu
         self._loading = False             # đang điền form từ file: tạm không tự chạy sau từng ô
         self.pipeline: Pipeline | None = None
+        self.pipeline_train_image: Path | None = None
         self.pipeline_result: PipelineResult | None = None
 
         self.view = ImageView()
@@ -718,12 +719,15 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Không mở được Pipeline: {exc}")
             return False
         self.pipeline = pipe
+        self.pipeline_train_image = None
         self.pipe_name.setText(f"<b>{pipe.name}</b> — {len(pipe.steps)} bước"
                                + ("" if pipe.trained else "  ·  <span style='color:#e05050'>chưa train</span>"))
         self._fill_pipeline_table(None)
         img = info.get("image")
         if img and not Path(img).is_absolute():
             img = ROOT_DIR / img                  # đường dẫn tương đối trong file job: tính từ thư mục dự án
+        if img:
+            self.pipeline_train_image = Path(img)  # để báo rõ khi "Train lại" trên ảnh khác
         if self.image is None and img and Path(img).is_file():
             self.open_image(img)                  # → set_image → tự chạy pipeline
         elif self.image is not None:
@@ -773,11 +777,23 @@ class MainWindow(QMainWindow):
         try:
             self.pipeline.train(self.image)
         except Exception as exc:
-            QMessageBox.warning(self, "Không train được", str(exc))
+            QMessageBox.warning(self, "Không train được", f"{exc}\n\n{self._train_hint()}")
             return False
+        self.pipeline_train_image = Path(self.path) if self.path else None
         self.pipe_name.setText(f"<b>{self.pipeline.name}</b> — {len(self.pipeline.steps)} bước (vừa train lại)")
         self.run_pipeline()
         return True
+
+    def _train_hint(self) -> str:
+        """Vì sao train lỗi: ROI của các bước giữ nguyên tọa độ vẽ trên ảnh train, không đi theo vật."""
+        hint = ("\"Train lại\" đo lại vị trí điểm mốc trên ẢNH ĐANG MỞ, còn ROI của các bước giữ nguyên tọa độ "
+                "đã vẽ trên ảnh train. Ảnh mà vật nằm chỗ khác thì ROI không trùm lên vật, tool không tìm thấy "
+                "gì nên không train được. Chỉ bấm khi đang mở ảnh train (hoặc ảnh vật đặt đúng chỗ như ảnh train).")
+        train = getattr(self, "pipeline_train_image", None)
+        if train is not None:
+            now = Path(self.path).name if self.path else "?"
+            hint += f"\nẢnh train của Pipeline: {train.name} · ảnh đang mở: {now}"
+        return hint
 
     def _draw_pipeline(self):
         if self.pipeline_result is not None:
