@@ -115,8 +115,8 @@ buổi 10.
 |---|---|---|
 | sai số góc RMS / max | 0.045° / 0.095° | 0.0074° / 0.0115° |
 | sai vị trí ROI ở dấu F | 0.011 px | 0.014 px |
-| … ở lỗ phải (cách F 255 px) | 0.22 px (max 0.46) | 0.032 px (max 0.043) |
-| … ở góc phải dưới (cách F 376 px) | 0.29 px (max 0.61) | 0.043 px (max 0.061) |
+| … ở lỗ phải (cách F 282 px) | 0.22 px (max 0.46) | 0.032 px (max 0.043) |
+| … ở góc phải dưới (cách F 372 px) | 0.29 px (max 0.61) | 0.043 px (max 0.061) |
 
 Đo được (24/24 ảnh ĐẠT, ~0.6 s/ảnh cho 8 bước, phần lớn là PatternMatch −180..180°):
 
@@ -125,8 +125,8 @@ buổi 10.
 
 Nhận xét thẳng:
 
-1. **Sai vị trí ROI ≈ sai góc × cánh tay đòn.** Fixture thô đúng ở chính dấu F (0.01 px) nhưng xa 255 px thì
-   0.045° = 0.00079 rad × 255 ≈ 0.2 px. Góc từ PatternMatch đo trên mẫu chỉ 45×53 px nên kém; hai lỗ cách 240 px
+1. **Sai vị trí ROI ≈ sai góc × cánh tay đòn.** Fixture thô đúng ở chính dấu F (0.01 px) nhưng xa 282 px thì
+   0.045° = 0.00079 rad × 282 ≈ 0.22 px. Góc từ PatternMatch đo trên mẫu chỉ 45×53 px nên kém; hai lỗ cách 240 px
    cho góc tốt hơn ~6 lần. Đó là lý do làm **2 tầng**: thô để đặt ROI tìm lỗ (ROI rộng 22 px, sai 0.5 px không sao),
    tinh để đặt ROI đo. Giống fiducial ở 2 góc tấm PCB trong máy SMT.
 2. Ở dự án thật, sai ROI 0.2 px thường **không làm sai phép đo** (Caliper đo bề rộng trong ROI, dời ROI 0.2 px

@@ -169,7 +169,7 @@ def test_results_mapped_back_to_train_frame_repeat(pipe, train_img):
     """Đổi tâm rãnh (giữa 2 cạnh Caliper, đo theo fx_2lo) về hệ ảnh train: mọi ảnh phải ra cùng một điểm.
 
     Ghi chú (phát hiện buổi 11): làm vậy với lo_phai (đo theo fx_mau, Fixture từ mẫu F) lệch tới ~0.3 px:
-    góc của PatternMatch sai ~0.03° × cánh tay đòn 250 px tới lỗ phải ≈ 0.13 px, cộng sai vị trí mẫu.
+    góc của PatternMatch sai ~0.045° × cánh tay đòn 282 px từ dấu F tới lỗ phải ≈ 0.22 px.
     Vì thế các phép đo chính xác dùng fx_2lo (góc từ hai lỗ cách nhau 240 px).
     """
     def center(res):
