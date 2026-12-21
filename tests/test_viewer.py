@@ -356,3 +356,66 @@ def test_load_bad_tool_file_does_not_crash(win, app, tmp_path, monkeypatch):
     bad = tmp_path / "x.json"
     bad.write_text("{không phải json", encoding="utf-8")
     assert win.load_tool_file(bad) is False and "JSON" in shown[0]
+
+
+# --- Pipeline (buổi 11) ---
+
+def test_pipeline_open_run_and_browse(win, app):
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    assert win.load_pipeline_file(root / "vision_toolkit" / "jobs" / "buoi11_tam_chi_tiet.json")
+    # file job ghi ảnh train ⇒ viewer tự mở ảnh đó và chạy
+    assert win.path.name == "train.png"
+    assert win.pipeline_result is not None and win.pipeline_result.passed
+    assert win.pipe_table.rowCount() == len(win.pipeline.steps)
+    assert win.pipe_table.item(0, 1).text() == "OK"
+    assert "ĐẠT" in win.pipe_verdict.text()
+    # PgDown: ảnh kế tiếp trong thư mục (theo tên) → pipeline tự chạy lại
+    assert win.step_image(-1)                                 # trước train.png là loi_vet_ban.png
+    assert win.path.name == "loi_vet_ban.png"
+    assert "KHÔNG ĐẠT" in win.pipe_verdict.text()
+    names = [win.pipe_table.item(i, 0).text() for i in range(win.pipe_table.rowCount())]
+    assert win.pipe_table.item(names.index("vet_ban"), 1).text() == "KHÔNG ĐẠT"
+    # chọn dòng fixture: bảng Kết quả hiện chi tiết
+    win.pipe_table.selectRow(names.index("fx_2lo"))
+    app.processEvents()
+    assert "fx_2lo" in win.summary.text() and win.table.rowCount() == 7
+    win.open_image(root / "samples" / "plate" / "loi_mat_dau_F.png")
+    assert "LỖI" in win.pipe_verdict.text()
+    assert win.pipe_table.item(names.index("lo_trai"), 1).text() == "BỎ QUA"
+    # ROI đã dời được vẽ (xanh lơ) khi chạy ảnh tốt; tắt ô "Vẽ ROI" thì bớt nét
+    win.open_image(root / "samples" / "plate" / "lech_4_xoay_lon.png")
+    n_with = len(win.pipeline_result.graphics(rois=True))
+    assert n_with > len(win.pipeline_result.graphics(rois=False))
+    win.close_pipeline()
+    assert win.pipeline is None and win.pipe_table.rowCount() == 0
+
+
+def test_load_bad_pipeline_file_does_not_crash(win, app, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    shown = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: shown.append(a[2]))
+    p = tmp_path / "x.json"
+    p.write_text('{"format": "vision_toolkit.tool"}', encoding="utf-8")
+    assert not win.load_pipeline_file(p)
+    assert shown and "Pipeline" in shown[0] and win.pipeline is None
+
+
+def test_retrain_on_shifted_image_explains_why(win, app, monkeypatch):
+    """Bấm "Train lại" khi đang mở ảnh lệch: không train, báo rõ lý do + tên ảnh train; train.png vẫn train được."""
+    from pathlib import Path
+    from PySide6.QtWidgets import QMessageBox
+    shown = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: shown.append(a[2]))
+    root = Path(__file__).resolve().parents[1]
+    assert win.load_pipeline_file(root / "vision_toolkit" / "jobs" / "buoi11_tam_chi_tiet.json")
+    old = {s.name: s.fixture.train_pose for s in win.pipeline.steps if hasattr(s, "sources")}
+    win.open_image(root / "samples" / "plate" / "lech_4_xoay_lon.png")
+    assert not win.train_pipeline()
+    assert shown and "ảnh train" in shown[0] and "train.png" in shown[0] and "lech_4_xoay_lon.png" in shown[0]
+    # pose_train cũ giữ nguyên, ảnh lệch vẫn chạy ĐẠT
+    assert {s.name: s.fixture.train_pose for s in win.pipeline.steps if hasattr(s, "sources")} == old
+    win.run_pipeline()
+    assert win.pipeline_result.passed
+    win.open_image(root / "samples" / "plate" / "train.png")
+    assert win.train_pipeline() and win.pipeline_result.passed

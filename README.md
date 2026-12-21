@@ -12,7 +12,7 @@ Bộ tool xử lý ảnh xám kiểu Cognex VisionPro, tự viết bằng Python
 
 Các tool được nối bằng Pipeline/Job cấu hình JSON, sau này có GUI vẽ ROI.
 
-**Trạng thái:** Giai đoạn 1 đang làm. Có lớp nền `ROI` (gồm `RotatedRectROI`), `Tool`, `HistogramTool`, `CaliperTool` (dò nhiều cạnh subpixel, đo bề rộng cặp cạnh, quét theo hướng bất kỳ), `LineFinderTool` và `CircleFinderTool` (N caliper + fit TLS / tròn hình học, RANSAC loại ngoại lai), `AnnulusROI`, `BlobTool` (ngưỡng Otsu/cố định, gán nhãn 4/8 lân cận, đo diện tích/trọng tâm/góc cứng hoặc mềm subpixel, lọc), `PatternMatchTool` (NCC bất biến độ sáng, đỉnh subpixel, nhiều kết quả, tìm cả góc xoay −180..180° với pyramid thô → tinh), viewer PySide6 (vẽ ROI chữ nhật/xoay/vành khuyên bằng chuột, train mẫu, chạy Tool, xem overlay, histogram + ngưỡng), bộ ảnh mẫu tổng hợp, ảnh thật công khai để kiểm chứng, công cụ kiểm tra môi trường `python -m vision_toolkit` và 225 test.
+**Trạng thái:** Giai đoạn 1 đang làm. Có lớp nền `ROI` (gồm `RotatedRectROI`), `Tool`, `HistogramTool`, `CaliperTool` (dò nhiều cạnh subpixel, đo bề rộng cặp cạnh, quét theo hướng bất kỳ), `LineFinderTool` và `CircleFinderTool` (N caliper + fit TLS / tròn hình học, RANSAC loại ngoại lai), `AnnulusROI`, `BlobTool` (ngưỡng Otsu/cố định, gán nhãn 4/8 lân cận, đo diện tích/trọng tâm/góc cứng hoặc mềm subpixel, lọc), `PatternMatchTool` (NCC bất biến độ sáng, đỉnh subpixel, nhiều kết quả, tìm cả góc xoay −180..180° với pyramid thô → tinh), viewer PySide6 (vẽ ROI chữ nhật/xoay/vành khuyên bằng chuột, train mẫu, chạy Tool, xem overlay, histogram + ngưỡng), bộ ảnh mẫu tổng hợp, ảnh thật công khai để kiểm chứng, công cụ kiểm tra môi trường `python -m vision_toolkit`, chuẩn hóa Tool + ROI (buổi 10), **Pipeline + Fixture** (buổi 11: ROI tự đi theo vật, fixture thô → tinh, lỗi định vị thì bỏ qua bước phụ thuộc) và 319 test.
 
 ## Cài đặt (Windows, PowerShell)
 
@@ -35,6 +35,9 @@ python scripts\blob_demo.py           # Blob trên parts.png + so đo cứng/m�
 python scripts\validate_public.py     # kiểm chứng 6 tool trên ảnh thật công khai, lưu vào output\validate
 python scripts\validate_rotation.py   # PatternMatch có xoay: độ chính xác 72 góc, tốc độ pyramid, vì sao làm mờ
 python -m vision_toolkit.gui.viewer samples\images\bar_slanted.png   # mở viewer (hoặc gõ: vision-viewer)
+python samples\generate_plate.py     # buổi 11: ảnh tấm chi tiết (train + 6 lệch + 3 lỗi) + job Pipeline mẫu
+python scripts\validate_fixture.py   # buổi 11: Fixture trên 24 tư thế ngẫu nhiên, mẫu F vs 2 lỗ, có/không Fixture
+python -m vision_toolkit.gui.viewer vision_toolkit\jobs\buoi11_tam_chi_tiet.json   # mở viewer với Pipeline mẫu
 python -m vision_toolkit               # "bác sĩ": Python/venv nào, nạp code từ đâu, thư viện, git, module bị che khuất
 ```
 
@@ -49,8 +52,9 @@ Git và cách Python tìm module (venv, `pip install -e`, `sys.path`, `python -m
   Tham số khai báo một lần trong `Tool.PARAMS` (kiểm tra, form viewer, JSON đều đọc từ đó); chỉ truyền theo tên.
   Chi tiết: [docs/buoi10_chuan_hoa_tool_roi.md](docs/buoi10_chuan_hoa_tool_roi.md).
 - **Transform2D**: phép dời + xoay (+ phóng đều) `p' = s·R(θ)·p + t`, có `inverse()` và ghép `A @ B`.
-- **Pipeline**: chuỗi Tool chạy tuần tự (Giai đoạn 4).
-- **Fixture**: hệ tọa độ bám theo vật, bù lệch vị trí (Giai đoạn 4).
+- **Pipeline**: chuỗi bước chạy tuần tự, bước sau dùng kết quả bước trước (`core/pipeline.py`, buổi 11).
+- **Fixture**: hệ tọa độ bám theo vật, `T = pose_now @ pose_train⁻¹`, ROI chạy = `roi_train.transformed(T)`
+  (`core/fixture.py`). Chi tiết + kết quả kiểm chứng: [docs/buoi11_pipeline_fixture.md](docs/buoi11_pipeline_fixture.md).
 
 Ví dụ:
 
@@ -120,6 +124,8 @@ python -m vision_toolkit.gui.viewer samples\images\bar_slanted.png
 | Sửa vành khuyên | 2 tay nắm vuông trên tia giữa cung: bán kính trong/ngoài · 2 tay nắm tròn: hai đầu cung (kéo quanh tâm, đầu kia đứng yên) |
 | Chạy | F5 / nút Run. Mặc định tự chạy lại mỗi khi sửa ROI hoặc tham số |
 | Lưu / mở Tool + ROI | File → Lưu Tool + ROI… (Ctrl+S) / Mở Tool + ROI… (Ctrl+Shift+O): file JSON trong `vision_toolkit/jobs/` (có 3 file mẫu `vidu_*.json`) |
+| Pipeline (buổi 11) | Pipeline → Mở Pipeline… (Ctrl+Shift+P), chạy F6. Khung trái: từng bước + OK / KHÔNG ĐẠT / LỖI / BỎ QUA; bấm một dòng để xem chi tiết. ROI đã dời vẽ xanh lơ, trục Fixture đỏ (x) / lục (y) |
+| Duyệt cả thư mục ảnh | PgDown / PgUp: ảnh kế tiếp / trước cùng thư mục; Pipeline (hoặc Tool) tự chạy lại |
 
 Kết quả: cạnh tối→sáng xanh lá, sáng→tối đỏ, bề rộng vàng, khung ROI Tool đã dùng màu cam.
 Ở zoom ≥ 8× có lưới ranh giới pixel để thấy vị trí subpixel. Thanh dưới cùng hiện x, y và mức xám dưới con trỏ.

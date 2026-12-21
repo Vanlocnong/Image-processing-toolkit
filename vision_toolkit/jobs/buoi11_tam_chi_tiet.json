@@ -1,0 +1,203 @@
+{
+  "format": "vision_toolkit.pipeline",
+  "version": 1,
+  "name": "tam_chi_tiet",
+  "steps": [
+    {
+      "type": "tool",
+      "name": "dinh_vi",
+      "tool": {
+        "tool": "PatternMatch",
+        "params": {
+          "min_score": 0.8,
+          "max_results": 1,
+          "min_distance": null,
+          "subpixel": "quad2d",
+          "expected_count": null,
+          "angle_min": -180.0,
+          "angle_max": 180.0,
+          "levels": null,
+          "smooth_sigma": 1.0
+        },
+        "state": {
+          "template": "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"
+        }
+      },
+      "roi": null,
+      "fixture": null
+    },
+    {
+      "type": "fixture",
+      "name": "fx_mau",
+      "sources": [
+        "dinh_vi"
+      ],
+      "train_pose": {
+        "tx": 189.99987811488066,
+        "ty": 170.0009022122495,
+        "angle_deg": 0.002833862225429584,
+        "scale": 1.0
+      }
+    },
+    {
+      "type": "tool",
+      "name": "lo_trai",
+      "tool": {
+        "tool": "CircleFinder",
+        "params": {
+          "n_calipers": 24,
+          "scan": "outward",
+          "caliper_width": 5.0,
+          "polarity": "dark_to_light",
+          "edge_pick": "strongest",
+          "outliers": "ransac",
+          "inlier_tol": 1.0,
+          "filter_sigma": 1.0,
+          "contrast_threshold": 10.0,
+          "min_points": 5,
+          "ransac_iterations": 100,
+          "seed": 0
+        }
+      },
+      "roi": {
+        "type": "AnnulusROI",
+        "cx": 200.0,
+        "cy": 300.0,
+        "r_inner": 12.0,
+        "r_outer": 34.0,
+        "start_deg": 0.0,
+        "span_deg": 360.0
+      },
+      "fixture": "fx_mau"
+    },
+    {
+      "type": "tool",
+      "name": "lo_phai",
+      "tool": {
+        "tool": "CircleFinder",
+        "params": {
+          "n_calipers": 24,
+          "scan": "outward",
+          "caliper_width": 5.0,
+          "polarity": "dark_to_light",
+          "edge_pick": "strongest",
+          "outliers": "ransac",
+          "inlier_tol": 1.0,
+          "filter_sigma": 1.0,
+          "contrast_threshold": 10.0,
+          "min_points": 5,
+          "ransac_iterations": 100,
+          "seed": 0
+        }
+      },
+      "roi": {
+        "type": "AnnulusROI",
+        "cx": 440.0,
+        "cy": 300.0,
+        "r_inner": 12.0,
+        "r_outer": 34.0,
+        "start_deg": 0.0,
+        "span_deg": 360.0
+      },
+      "fixture": "fx_mau"
+    },
+    {
+      "type": "fixture",
+      "name": "fx_2lo",
+      "sources": [
+        "lo_trai",
+        "lo_phai"
+      ],
+      "train_pose": {
+        "tx": 199.99273467995718,
+        "ty": 299.99720049094736,
+        "angle_deg": -0.0019690592972716674,
+        "scale": 1.0
+      }
+    },
+    {
+      "type": "tool",
+      "name": "be_rong_ranh",
+      "tool": {
+        "tool": "Caliper",
+        "params": {
+          "mode": "pair",
+          "direction": "x",
+          "polarity": "light_to_dark",
+          "filter_sigma": 1.0,
+          "contrast_threshold": 10.0,
+          "max_edges": null,
+          "expected_width": null
+        }
+      },
+      "roi": {
+        "type": "RotatedRectROI",
+        "cx": 360.0,
+        "cy": 185.0,
+        "width": 60.0,
+        "height": 30.0,
+        "angle_deg": 0.0
+      },
+      "fixture": "fx_2lo"
+    },
+    {
+      "type": "tool",
+      "name": "canh_tren",
+      "tool": {
+        "tool": "LineFinder",
+        "params": {
+          "n_calipers": 10,
+          "caliper_width": 5.0,
+          "polarity": "dark_to_light",
+          "edge_pick": "strongest",
+          "outliers": "ransac",
+          "inlier_tol": 0.5,
+          "filter_sigma": 1.0,
+          "contrast_threshold": 10.0,
+          "min_points": 3,
+          "ransac_iterations": 100,
+          "seed": 0
+        }
+      },
+      "roi": {
+        "type": "RotatedRectROI",
+        "cx": 320.0,
+        "cy": 120.0,
+        "width": 40.0,
+        "height": 200.0,
+        "angle_deg": 90.0
+      },
+      "fixture": "fx_2lo"
+    },
+    {
+      "type": "tool",
+      "name": "vet_ban",
+      "tool": {
+        "tool": "Blob",
+        "params": {
+          "polarity": "dark",
+          "threshold_mode": "fixed",
+          "threshold": 160.0,
+          "softness": 0.0,
+          "connectivity": 8,
+          "min_area": 8.0,
+          "max_area": null,
+          "exclude_border": false,
+          "sort_by": "area",
+          "max_blobs": null,
+          "expected_count": 0
+        }
+      },
+      "roi": {
+        "type": "RotatedRectROI",
+        "cx": 320.0,
+        "cy": 295.0,
+        "width": 160.0,
+        "height": 90.0,
+        "angle_deg": 0.0
+      },
+      "fixture": "fx_2lo"
+    }
+  ],
+  "image": "samples/plate/train.png"
+}

@@ -29,6 +29,7 @@ import numpy as np
 from ..core.params import Param
 from ..core.roi import ROI
 from ..core.tool import Graphic, Tool, ToolResult, draw_graphics
+from ..core.transform import Transform2D
 
 LIGHT, DARK = "light", "dark"
 COLOR_BLOB = (60, 200, 80)
@@ -303,7 +304,9 @@ class BlobTool(Tool):
         }
         passed = None if self.expected_count is None else len(blobs) == self.expected_count
         msg = "" if passed in (None, True) else f"Cần {self.expected_count} blob, tìm thấy {len(blobs)}"
+        pose = Transform2D(blobs[0]["cx"], blobs[0]["cy"]) if blobs else None   # blob số 0 (theo sort_by), chỉ vị trí
         return ToolResult(self.name, passed=passed, values=values, points=[(b["cx"], b["cy"]) for b in blobs],
+                          pose=pose,
                           graphics=graphics, overlay=draw_graphics(image, graphics), message=msg)
 
     def _reject_reason(self, b: dict) -> str:

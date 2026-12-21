@@ -44,6 +44,7 @@ import numpy as np
 from ..core.params import Param
 from ..core.roi import ROI, bilinear
 from ..core.tool import Graphic, Tool, ToolResult, decode_image, draw_graphics, encode_image
+from ..core.transform import Transform2D
 
 COLOR_MATCH = (60, 200, 80)
 COLOR_WEAK = (230, 160, 40)
@@ -629,8 +630,9 @@ class PatternMatchTool(Tool):
         values = {"count": len(matches), "best_score": best_score, "matches": matches, "template_size": (w, h),
                   "levels": n_levels, "angle_steps": [lv.step for lv in tpls],
                   "n_angles_top": len(angles)}
+        pose = Transform2D(matches[0]["x"], matches[0]["y"], matches[0]["angle"]) if matches else None
         return ToolResult(self.name, passed=passed, values=values,
-                          points=[(m["x"], m["y"]) for m in matches],
+                          points=[(m["x"], m["y"]) for m in matches], pose=pose,
                           graphics=graphics, overlay=draw_graphics(image, graphics), message=msg)
 
     def _clamp(self, a: float) -> float:

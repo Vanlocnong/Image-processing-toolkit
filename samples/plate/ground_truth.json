@@ -1,0 +1,128 @@
+{
+  "note": "pose = (x tâm tấm, y tâm tấm, góc độ); kích thước trong hệ tọa độ tấm (u, v), gốc ở tâm tấm",
+  "plate": {
+    "size": [
+      380.0,
+      240.0
+    ],
+    "hole_r": 22.0,
+    "holes": [
+      [
+        -120.0,
+        60.0
+      ],
+      [
+        120.0,
+        60.0
+      ]
+    ],
+    "slot": [
+      40.0,
+      -55.0,
+      24.0,
+      70.0
+    ],
+    "mark": [
+      -130.0,
+      -70.0
+    ],
+    "spot": [
+      30.0,
+      40.0,
+      4.0
+    ],
+    "levels": {
+      "bg": 45.0,
+      "plate": 190.0,
+      "mark": 70.0,
+      "spot": 120.0
+    }
+  },
+  "noise_sigma": 2.0,
+  "blur_sigma": 1.0,
+  "images": {
+    "train": {
+      "pose": [
+        320.0,
+        240.0,
+        0.0
+      ],
+      "description": "ảnh dạy (train): tấm nằm thẳng giữa ảnh"
+    },
+    "lech_1_doi": {
+      "pose": [
+        346.3,
+        221.7,
+        0.0
+      ],
+      "description": "chỉ dời, không xoay"
+    },
+    "lech_2_xoay_nho": {
+      "pose": [
+        311.8,
+        252.4,
+        6.5
+      ],
+      "description": "dời + xoay 6.5°"
+    },
+    "lech_3_xoay_am": {
+      "pose": [
+        333.1,
+        236.9,
+        -17.3
+      ],
+      "description": "xoay −17.3°"
+    },
+    "lech_4_xoay_lon": {
+      "pose": [
+        318.6,
+        243.2,
+        38.0
+      ],
+      "description": "xoay 38°"
+    },
+    "lech_5_nguoc": {
+      "pose": [
+        324.4,
+        238.1,
+        176.0
+      ],
+      "description": "đặt ngược đầu (176°)"
+    },
+    "lech_6_xoay_lech": {
+      "pose": [
+        300.5,
+        248.8,
+        -41.2
+      ],
+      "description": "xoay −41.2°, lệch trái"
+    },
+    "loi_mat_dau_F": {
+      "pose": [
+        329.0,
+        241.5,
+        20.0
+      ],
+      "description": "LỖI: thiếu dấu định vị F ⇒ Fixture phải báo lỗi",
+      "mark": false
+    },
+    "loi_vet_ban": {
+      "pose": [
+        308.2,
+        247.6,
+        -12.0
+      ],
+      "description": "LỖI: vết bẩn r = 4 px trong vùng soi",
+      "spot": true
+    },
+    "loi_ranh_27": {
+      "pose": [
+        337.5,
+        233.0,
+        9.0
+      ],
+      "description": "LỖI: rãnh rộng 27 px thay vì 24",
+      "slot_width": 27.0
+    }
+  }
+}

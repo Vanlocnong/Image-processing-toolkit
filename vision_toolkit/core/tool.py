@@ -33,6 +33,7 @@ import numpy as np
 
 from .params import Param
 from .roi import ROI
+from .transform import Transform2D
 
 
 @dataclass
@@ -65,6 +66,11 @@ class ToolResult:
     graphics: list[Graphic] = field(default_factory=list)  # nét vẽ vector cho GUI
     message: str = ""
     elapsed_ms: float = 0.0
+    # Tư thế (pose) của vật tìm được: gốc tọa độ + góc, dùng làm nguồn cho Fixture (buổi 11).
+    # None = tool này không "định vị" được (Histogram, Caliper) hoặc không tìm thấy.
+    #   PatternMatch: tâm + góc của kết quả tốt nhất · LineFinder: điểm trên đường + góc đường
+    #   CircleFinder / Blob: chỉ vị trí (tâm), góc = 0 (vòng tròn / blob không cho góc tin cậy)
+    pose: Transform2D | None = None
 
     def __getitem__(self, key: str) -> Any:
         return self.values[key]
@@ -76,7 +82,8 @@ class ToolResult:
         """
         return {"tool": self.tool_name, "success": self.success, "passed": self.passed,
                 "message": self.message, "elapsed_ms": round(self.elapsed_ms, 3),
-                "values": jsonable(self.values, arrays), "points": jsonable(self.points, arrays)}
+                "values": jsonable(self.values, arrays), "points": jsonable(self.points, arrays),
+                "pose": self.pose.to_dict() if self.pose is not None else None}
 
 
 def jsonable(obj: Any, arrays: bool = True) -> Any:
