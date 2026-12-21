@@ -4,11 +4,11 @@
 class ToolMini:
     name = "ToolMini"
     DEFAULTS = {}          # lớp con ghi đè: {tên: giá trị mặc định}
-    _params = {}           # giá trị tham số hiện tại
 
     def __init__(self, **params):
-        for k, v in self.DEFAULTS.items():
-            self._params.setdefault(k, v)
+        # LỜI GIẢI: dict `_params` khai báo ở thân lớp là MỘT bản dùng chung cho mọi đối tượng.
+        # Mỗi đối tượng cần bản riêng, tạo trong __init__ từ một BẢN SAO của DEFAULTS.
+        self._params = dict(self.DEFAULTS)
         for k, v in params.items():
             self.set_param(k, v)
 

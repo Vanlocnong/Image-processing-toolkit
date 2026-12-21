@@ -19,5 +19,8 @@ def ap_dung(T, x, y):
 
 def nghich_dao(T):
     """Phép ngược của T: nghich_dao(T) áp lên T(p) phải trả lại đúng p."""
+    # LỜI GIẢI: p' = R·p + t  ⇒  p = R(−θ)·(p' − t) = R(−θ)·p' − R(−θ)·t.
+    # Phần dời của phép ngược là −R(−θ)·t (vector t cũng phải xoay ngược), không phải −t.
     tx, ty, goc = T
-    return (-tx, -ty, -goc)
+    rx, ry = ap_dung((0.0, 0.0, -goc), tx, ty)
+    return (-rx, -ry, -goc)

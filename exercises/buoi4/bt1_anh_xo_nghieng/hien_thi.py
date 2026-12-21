@@ -17,4 +17,5 @@ def gray_to_qimage(gray: np.ndarray) -> QImage:
     """Ảnh xám uint8 (H, W) → QImage để hiển thị."""
     a = _ban_sao_an_toan(gray)
     h, w = a.shape
-    return QImage(a.data, w, h, QImage.Format.Format_Grayscale8).copy()
+    # LỜI GIẢI: nói rõ số byte mỗi hàng (a.strides[0]); không có nó Qt tự làm tròn mỗi hàng lên bội của 4 byte.
+    return QImage(a.data, w, h, a.strides[0], QImage.Format.Format_Grayscale8).copy()

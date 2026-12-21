@@ -11,7 +11,11 @@ def diem_khop(cua_so: np.ndarray, mau: np.ndarray) -> float:
     Phải bất biến khi ảnh đổi độ sáng kiểu I' = a·I + b (a > 0): đèn yếu/mạnh, offset sensor khác.
     Vùng phẳng (không có chi tiết) cho điểm 0.
     """
+    # LỜI GIẢI: trừ trung bình của MỖI bên (cửa sổ và mẫu) trước khi nhân ⇒ bất biến với offset b,
+    # và vùng phẳng cho mẫu số 0 ⇒ điểm 0. Thiếu bước này là cosine similarity (TM_CCORR_NORMED).
     a = cua_so.astype(np.float64)
     t = mau.astype(np.float64)
+    a = a - a.mean()
+    t = t - t.mean()
     den = np.sqrt((a * a).sum() * (t * t).sum())
     return 0.0 if den == 0 else float((a * t).sum() / den)

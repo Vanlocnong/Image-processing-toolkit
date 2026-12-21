@@ -1,5 +1,9 @@
 # Thử thách (bài tập tìm bug)
 
+> **Đã có lời giải (21/12):** cả 16 bài buổi 4–11 đã được sửa ngay trong các file dưới đây (tìm chú thích `LỜI GIẢI`),
+> test của từng bài đều xanh. Giải thích nguyên nhân gốc từng bài: [`docs/loi_giai_thu_thach_buoi4-11.pdf`](../docs/loi_giai_thu_thach_buoi4-11.pdf).
+> Bản có bug gốc vẫn xem được trong lịch sử git (commit trước lời giải). Từ buổi 12 **tạm dừng** tạo bài Thử thách mới.
+
 Mỗi buổi có 1–2 bài tập nhỏ: một đoạn code **cố ý có lỗi**, tách riêng trong `exercises/`.
 Code chính trong `vision_toolkit/` và kết quả đo trong slide luôn là bản đúng, không có bug giấu.
 
@@ -40,4 +44,4 @@ Danh sách:
 | 11 | `bt1_roi_lech_deu_khi_xoay`: chỉ dời thì đúng, xoay thì mọi ROI lệch cùng một vector | nhỏ |
 | 11 | `bt2_thieu_dau_van_bao_ok`: tấm thiếu dấu định vị mà vẫn báo OK | vừa |
 
-Quy ước: tự tìm trước, bí thì hỏi. Lời giải và nguyên nhân gốc được ghi vào slide của buổi đó sau khi bạn làm xong.
+Quy ước cũ: tự tìm trước, bí thì hỏi. Nay toàn bộ lời giải nằm trong file PDF ở trên.

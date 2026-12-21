@@ -18,9 +18,10 @@ def xoay_mau(mau: np.ndarray, goc_do: float) -> np.ndarray:
     c, s = np.cos(a), np.sin(a)
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float64)
     dx, dy = xx - cx, yy - cy
-    # p = R·(p' − c) + c,  R = [[cos, −sin], [sin, cos]]
-    sx = c * dx - s * dy + cx
-    sy = s * dx + c * dy + cy
+    # LỜI GIẢI: ánh xạ NGƯỢC (đích → nguồn) phải dùng phép xoay nghịch đảo R(−a) = Rᵀ:
+    # p = R(−a)·(p' − c) + c  ⇒ đổi dấu hai số hạng sin.
+    sx = c * dx + s * dy + cx
+    sy = -s * dx + c * dy + cy
     ok = (sx >= 0) & (sx <= w - 1) & (sy >= 0) & (sy <= h - 1)
     x0 = np.clip(np.floor(sx).astype(int), 0, w - 2)
     y0 = np.clip(np.floor(sy).astype(int), 0, h - 2)

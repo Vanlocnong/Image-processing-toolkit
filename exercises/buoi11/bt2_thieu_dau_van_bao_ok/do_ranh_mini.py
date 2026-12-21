@@ -14,14 +14,16 @@ class DoRanh:
         self.pose_train = pose_train
         self.roi_train = roi_train
         self.caliper = CaliperTool(mode="pair", polarity="light_to_dark")
-        self._T = Transform2D()          # phép dời ROI hiện tại (ban đầu: chưa dời)
+        # LỜI GIẢI: không giữ self._T giữa các ảnh. Chỉ pose_train (đo lúc train) mới cần nhớ.
 
     def chay(self, anh) -> dict:
         """Trả về {"ok": bool, "width": float | None, "roi": ROI đã dùng | None, "ly_do": str}."""
         r = self.dinh_vi.run(anh)
-        if r.pose is not None:
-            self._T = r.pose @ self.pose_train.inverse()
-        roi = self.roi_train.transformed(self._T)
+        if r.pose is None:               # fail-safe: không định vị được ⇒ không đo gì, báo đúng lý do
+            return {"ok": False, "width": None, "roi": None,
+                    "ly_do": f"Không định vị được (dấu F): {r.message}"}
+        T = r.pose @ self.pose_train.inverse()   # tính lại cho TỪNG ảnh
+        roi = self.roi_train.transformed(T)
         kq = self.caliper.run(anh, roi)
         width = kq.values.get("width") if kq.success else None
         return {"ok": width is not None, "width": width, "roi": roi, "ly_do": kq.message}

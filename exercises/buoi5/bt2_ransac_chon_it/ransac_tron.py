@@ -12,7 +12,9 @@ def sai_so_tron(model: CircleFit, points) -> np.ndarray:
     """Sai số của từng điểm so với đường tròn (càng gần 0 càng nằm sát vòng)."""
     p = np.asarray(points, np.float64).reshape(-1, 2)
     d2 = (p[:, 0] - model.cx) ** 2 + (p[:, 1] - model.cy) ** 2
-    return d2 - model.r ** 2          # khỏi np.sqrt cho nhanh
+    # LỜI GIẢI: sai số phải tính bằng px để so với inlier_tol (px). d² − r² = (d − r)(d + r) ≈ 2r·(d − r),
+    # tức phóng đại ~141 lần với r = 70.5. Dùng |d − r|.
+    return np.abs(np.sqrt(d2) - model.r)
 
 
 def tim_tron_ransac(points, inlier_tol: float = 0.5, seed: int = 0):

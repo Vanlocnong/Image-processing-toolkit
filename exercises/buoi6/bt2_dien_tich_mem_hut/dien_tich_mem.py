@@ -28,4 +28,8 @@ def dien_tich_mem(image: np.ndarray, threshold: float, softness: float, polarity
     if polarity == "dark":
         w = 1 - w
     w = np.clip(w, 0.0, 1.0)
+    # LỜI GIẢI: pixel lõi (cách biên ≥ 2 px) chắc chắn là vật ⇒ đếm đúng 1. Nếu để lõi đi qua clip(0..1) thì
+    # nhiễu bị cắt một phía (1.02 → 1, 0.98 giữ) ⇒ trung bình < 1 ⇒ hụt tỉ lệ với DIỆN TÍCH. Chỉ dải biên đo mềm.
+    loi = cv2.erode(blob.astype(np.uint8), kernel, borderType=cv2.BORDER_CONSTANT, borderValue=0).astype(bool)
+    w = np.where(loi, 1.0, w)
     return float(w[vung].sum())

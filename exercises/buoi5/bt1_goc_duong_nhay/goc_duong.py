@@ -11,8 +11,9 @@ from vision_toolkit.tools.circle_line_fit import fit_line_tls
 
 def goc_duong(points, roi: RotatedRectROI) -> float:
     """Góc (độ) của đường fit qua `points`, đo từ trục +x, dương = thuận kim đồng hồ trên màn hình."""
+    # LỜI GIẢI: đường thẳng không có chiều ⇒ không lấy chiều theo trục v của ROI (đổi khi ROI quay 180°),
+    # mà đưa góc về một cách viết duy nhất trong (−90°, 90°] như LineFinderTool.
     d = fit_line_tls(points).direction
-    _, v = roi.axes
-    if np.dot(d, v) < 0:          # cho hướng đường cùng chiều trục v của ROI
-        d = -d
-    return float(np.degrees(np.arctan2(d[1], d[0])))
+    a = float(np.degrees(np.arctan2(d[1], d[0])))
+    a = (a + 90.0) % 180.0 - 90.0
+    return 90.0 if a == -90.0 else a

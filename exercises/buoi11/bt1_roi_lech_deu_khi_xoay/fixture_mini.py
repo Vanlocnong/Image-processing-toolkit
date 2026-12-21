@@ -8,4 +8,5 @@ from vision_toolkit.core import Transform2D
 
 
 def tinh_T(pose_train: Transform2D, pose_now: Transform2D) -> Transform2D:
-    return pose_train.inverse() @ pose_now
+    # LỜI GIẢI: đọc từ phải sang trái: ảnh train → hệ vật (pose_train⁻¹) rồi hệ vật → ảnh mới (pose_now).
+    return pose_now @ pose_train.inverse()
