@@ -10,6 +10,7 @@ def goc_truc_chinh(mu20: float, mu02: float, mu11: float) -> float:
 
     Công thức: tan(2θ) = 2·μ11 / (μ20 − μ02).
     """
-    if mu20 == mu02:
-        return 45.0 if mu11 > 0 else (-45.0 if mu11 < 0 else 0.0)
-    return math.degrees(0.5 * math.atan(2 * mu11 / (mu20 - mu02)))
+    # LỜI GIẢI: atan(tử/mẫu) mất dấu riêng của tử và mẫu ⇒ có thể trả trục NGẮN (lệch 90°).
+    # atan2 giữ đủ dấu nên chọn đúng trục dài; sau đó đưa về (−90°, 90°].
+    a = math.degrees(0.5 * math.atan2(2 * mu11, mu20 - mu02))
+    return 90.0 if a == -90.0 else a

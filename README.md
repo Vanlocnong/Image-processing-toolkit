@@ -145,7 +145,7 @@ Thêm Tool vào viewer = thêm một `ToolSpec` trong `tool_registry.py` (tham s
 
 ## Thử thách
 
-`exercises/` chứa bài tập tìm bug, mỗi buổi 1–2 bài, tách khỏi code chính. Xem `exercises/README.md`.
+`exercises/` chứa 16 bài tập tìm bug của buổi 4–11, tách khỏi code chính. Tất cả đã có lời giải (sửa ngay trong file, chú thích `LỜI GIẢI`) và giải thích trong `docs/loi_giai_thu_thach_buoi4-11.pdf`. Từ buổi 12 tạm dừng bài Thử thách mới. Xem `exercises/README.md`.
 
 ## Ảnh mẫu (samples/images)
 

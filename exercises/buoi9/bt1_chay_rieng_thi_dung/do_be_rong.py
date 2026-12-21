@@ -31,6 +31,9 @@ def thanh_sang(n=100, trai=30.0, phai=70.0, toi=20.0, sang=230.0, do_mo=2.0):
 
 
 # ----- demo: thử với ảnh TỐI (đèn yếu), cần hạ ngưỡng -----
-NGUONG = 60
-p_toi = thanh_sang(toi=10, sang=110)
-print(f"[demo] ảnh tối, ngưỡng {NGUONG}: bề rộng = {do_be_rong(p_toi):.3f} px (thật 40.000)")
+# LỜI GIẢI: import = chạy cả file. Đặt demo dưới `if __name__ == "__main__":` để nó chỉ chạy khi chạy riêng
+# file này; khi bị import, NGUONG giữ nguyên 128.
+if __name__ == "__main__":
+    NGUONG = 60
+    p_toi = thanh_sang(toi=10, sang=110)
+    print(f"[demo] ảnh tối, ngưỡng {NGUONG}: bề rộng = {do_be_rong(p_toi):.3f} px (thật 40.000)")
