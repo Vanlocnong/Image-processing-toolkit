@@ -33,6 +33,7 @@ import numpy as np
 from ..core.params import Param
 from ..core.roi import ROI, AnnulusROI, RectROI, RotatedRectROI
 from ..core.tool import Graphic, Tool, ToolResult, draw_graphics
+from ..core.transform import Transform2D
 from .caliper import DARK_TO_LIGHT, LIGHT_TO_DARK, POLARITIES, CaliperTool
 
 # =====================================================================================================
@@ -435,6 +436,7 @@ class LineFinderTool(_FinderBase):
             f"Loại {values['n_found'] - values['n_used']} điểm ngoại lai"
         return ToolResult(self.name, values=values,
                           points=[(p["x"], p["y"]) for p in values["points"] if p and p["inlier"]],
+                          pose=Transform2D(values["point"][0], values["point"][1], values["angle_deg"]),
                           graphics=graphics, overlay=draw_graphics(image, graphics), message=message)
 
 
@@ -509,6 +511,7 @@ class CircleFinderTool(_FinderBase):
             f"Loại {values['n_found'] - values['n_used']} điểm ngoại lai"
         return ToolResult(self.name, values=values,
                           points=[(p["x"], p["y"]) for p in values["points"] if p and p["inlier"]],
+                          pose=Transform2D(model.cx, model.cy),           # tâm tròn: chỉ vị trí, không có góc
                           graphics=graphics, overlay=draw_graphics(image, graphics), message=message)
 
 

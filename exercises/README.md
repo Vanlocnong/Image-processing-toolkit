@@ -37,5 +37,7 @@ Danh sách:
 | 9 | `bt2_xung_dot_merge`: gỡ xung đột merge trong repo nháp (cần git) | vừa |
 | 10 | `bt1_roi_ve_sai_cho`: trả điểm về hệ train thì lệch khi vật xoay | nhỏ |
 | 10 | `bt2_hai_tool_chung_tham_so`: hai Blob tool dùng chung một min_area | vừa |
+| 11 | `bt1_roi_lech_deu_khi_xoay`: chỉ dời thì đúng, xoay thì mọi ROI lệch cùng một vector | nhỏ |
+| 11 | `bt2_thieu_dau_van_bao_ok`: tấm thiếu dấu định vị mà vẫn báo OK | vừa |
 
 Quy ước: tự tìm trước, bí thì hỏi. Lời giải và nguyên nhân gốc được ghi vào slide của buổi đó sau khi bạn làm xong.

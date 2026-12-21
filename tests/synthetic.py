@@ -203,3 +203,126 @@ def rotate_about(image: np.ndarray, angle_deg: float, center: tuple[float, float
     h, w = image.shape
     return cv2.warpAffine(np.asarray(image, np.float32), M, (w, h), flags=cv2.INTER_LANCZOS4,
                           borderMode=cv2.BORDER_REFLECT).astype(np.float64)
+
+
+# --- Tấm chi tiết cho Pipeline + Fixture (buổi 11) -------------------------------------------------
+#
+# Một tấm kim loại sáng trên nền tối, mọi kích thước tính trong HỆ TỌA ĐỘ GẮN VÀO TẤM (u, v), gốc ở tâm tấm,
+# trục u dọc cạnh dài. Vẽ tấm ở tư thế (x, y, góc) nào cũng được ⇒ ground truth mọi phép đo biết chính xác.
+#
+#        ┌───────────────────────────────────────────┐ v = −120 (cạnh trên: LineFinder)
+#        │  ▐▀▀            ┃ ┃ rãnh (slot) rộng 24   │
+#        │  ▐▀   dấu F     ┃ ┃ (Caliper pair)        │
+#        │  ▐    (mẫu)     ┗━┛                       │
+#        │                     vùng soi vết bẩn      │
+#        │    ( )  lỗ trái                ( ) lỗ phải│
+#        └───────────────────────────────────────────┘
+#
+PLATE = {
+    "size": (380.0, 240.0),                 # (dài theo u, rộng theo v)
+    "hole_r": 22.0,
+    "holes": ((-120.0, 60.0), (120.0, 60.0)),      # tâm lỗ trái, lỗ phải (cách nhau 240 px)
+    "slot": (40.0, -55.0, 24.0, 70.0),      # (u tâm, v tâm, rộng theo u, cao theo v)
+    "mark": (-130.0, -70.0),                # tâm dấu F (nét đậm 8 px, cao 40)
+    "spot": (30.0, 40.0, 4.0),              # vết bẩn tròn (u, v, r) — chỉ có khi spot=True
+    "levels": {"bg": 45.0, "plate": 190.0, "mark": 70.0, "spot": 120.0},
+}
+
+
+def plate_mark_rects(mark=PLATE["mark"]):
+    """Ba nét chữ F (u0, v0, u1, v1) trong hệ tấm. Chữ F không đối xứng ⇒ PatternMatch phân biệt được 0° với 180°."""
+    mu, mv = mark
+    return [(mu - 14, mv - 20, mu - 6, mv + 20),       # nét dọc
+            (mu - 14, mv - 20, mu + 14, mv - 12),      # nét ngang trên (dài)
+            (mu - 14, mv - 4, mu + 6, mv + 4)]         # nét ngang giữa (ngắn)
+
+
+def plate_to_image(pose: tuple[float, float, float], u, v):
+    """Điểm (u, v) trên tấm → (x, y) trên ảnh khi tấm ở tư thế pose = (x_tâm, y_tâm, góc°, θ > 0 = cùng chiều kim đồng hồ)."""
+    x0, y0, a = pose
+    t = np.deg2rad(a)
+    u, v = np.asarray(u, np.float64), np.asarray(v, np.float64)
+    return x0 + u * np.cos(t) - v * np.sin(t), y0 + u * np.sin(t) + v * np.cos(t)
+
+
+def make_plate(pose=(320.0, 240.0, 0.0), width=640, height=480, slot_width=None, mark=True, spot=False,
+               blur=1.0, noise=2.0, seed=0, ss=4) -> np.ndarray:
+    """Ảnh uint8 của tấm chi tiết ở tư thế `pose`. slot_width: đổi bề rộng rãnh (ảnh lỗi); mark=False: mất dấu F."""
+    x0, y0, a = pose
+    t = np.deg2rad(a)
+    L = PLATE["levels"]
+    su, sv, sw, sh = PLATE["slot"]
+    if slot_width is not None:
+        sw = slot_width
+
+    def box(u, v, u0, v0, u1, v1):
+        return np.clip((np.minimum(u - u0, u1 - u)) * ss + 0.5, 0, 1) * np.clip((np.minimum(v - v0, v1 - v)) * ss + 0.5, 0, 1)
+
+    def disc(u, v, cu, cv, r):
+        return np.clip((r - np.hypot(u - cu, v - cv)) * ss + 0.5, 0, 1)
+
+    yy, xx = np.mgrid[0:height * ss, 0:width * ss].astype(np.float32)
+    x = (xx + 0.5) / ss - 0.5 - x0
+    y = (yy + 0.5) / ss - 0.5 - y0
+    u = x * np.cos(t) + y * np.sin(t)               # ảnh → hệ tấm: xoay ngược −θ
+    v = -x * np.sin(t) + y * np.cos(t)
+    del xx, yy, x, y
+    W2, H2 = PLATE["size"][0] / 2, PLATE["size"][1] / 2
+    plate = box(u, v, -W2, -H2, W2, H2)
+    cut = box(u, v, su - sw / 2, sv - sh / 2, su + sw / 2, sv + sh / 2)
+    for hu, hv in PLATE["holes"]:
+        cut = np.maximum(cut, disc(u, v, hu, hv, PLATE["hole_r"]))
+    img = L["bg"] + (L["plate"] - L["bg"]) * plate * (1 - cut)
+    if mark:
+        m = np.zeros_like(u)
+        for r in plate_mark_rects():
+            m = np.maximum(m, box(u, v, *r))
+        img -= (L["plate"] - L["mark"]) * m
+    if spot:
+        cu, cv, r = PLATE["spot"]
+        img -= (L["plate"] - L["spot"]) * disc(u, v, cu, cv, r)
+    del u, v
+    if blur > 0:
+        img = cv2.GaussianBlur(img, (0, 0), blur * ss, borderType=cv2.BORDER_REPLICATE)
+    img = img.reshape(height, ss, width, ss).mean(axis=(1, 3))
+    return to_uint8(img, noise, seed)
+
+
+def plate_pipeline(train_image: np.ndarray, train_pose=(320.0, 240.0, 0.0)):
+    """Pipeline mẫu cho tấm chi tiết: định vị F → Fixture thô → 2 lỗ → Fixture tinh → đo rãnh, cạnh, soi vết bẩn.
+
+    Mọi ROI tính từ kích thước trong hệ tấm (PLATE) rồi đặt lên ảnh train theo train_pose, nên đổi PLATE là ROI
+    tự đi theo. Trả về Pipeline ĐÃ train trên train_image.
+    """
+    from vision_toolkit.core import AnnulusROI, RectROI, RotatedRectROI
+    from vision_toolkit.core.pipeline import Pipeline
+    from vision_toolkit.tools import BlobTool, CaliperTool, CircleFinderTool, LineFinderTool
+    from vision_toolkit.tools.pattern_match import PatternMatchTool, train_template
+
+    a = train_pose[2]
+
+    def at(u, v):
+        x, y = plate_to_image(train_pose, u, v)
+        return float(x), float(y)
+
+    mx, my = at(*PLATE["mark"])
+    tpl = train_template(train_image, RectROI(int(round(mx)) - 22, int(round(my)) - 26, 45, 53))
+    hole = PLATE["hole_r"]
+    su, sv, _, _ = PLATE["slot"]
+    p = Pipeline("tam_chi_tiet")
+    # min_score 0.8: ảnh mất dấu F vẫn có chỗ "giống" 0.69 (góc rãnh) ⇒ 0.6 sẽ định vị nhầm. Ảnh tốt: 0.99.
+    p.add_tool("dinh_vi", PatternMatchTool(tpl, min_score=0.8, angle_min=-180, angle_max=180))
+    p.add_fixture("fx_mau", "dinh_vi")
+    for name, (hu, hv) in zip(("lo_trai", "lo_phai"), PLATE["holes"]):
+        p.add_tool(name, CircleFinderTool(polarity="dark_to_light", inlier_tol=1.0),
+                   AnnulusROI(*at(hu, hv), hole - 10, hole + 12), fixture="fx_mau")
+    p.add_fixture("fx_2lo", "lo_trai", "lo_phai")
+    p.add_tool("be_rong_ranh", CaliperTool(mode="pair", polarity="light_to_dark"),
+               RotatedRectROI(*at(su, sv), 60, 30, a), fixture="fx_2lo")
+    p.add_tool("canh_tren", LineFinderTool(polarity="dark_to_light"),
+               RotatedRectROI(*at(0, -PLATE["size"][1] / 2), 40, 200, a + 90), fixture="fx_2lo")
+    p.add_tool("vet_ban", BlobTool(polarity="dark", threshold_mode="fixed", threshold=160, min_area=8,
+                                   expected_count=0),
+               RotatedRectROI(*at(0, 55), 160, 90, a), fixture="fx_2lo")
+    p.train(train_image)
+    return p
