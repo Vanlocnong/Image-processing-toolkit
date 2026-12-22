@@ -273,6 +273,33 @@ class Tool(ABC):
         """Thuật toán chính của Tool."""
 
 
+class ResultTool(Tool):
+    """Tool nhận KẾT QUẢ các bước trước thay vì ảnh (buổi 12, Gauge). Vẫn là Tool nên dùng chung PARAMS, JSON, registry.
+
+    Lớp con viết `_process_results(results, field)` và `check_sources(n, field)`. Pipeline gọi `run_results`.
+    """
+
+    def check_sources(self, n: int, field: str | None) -> None:
+        """Ném ValueError nếu số nguồn / field không hợp với tham số hiện tại. Gọi lúc dựng Pipeline và lúc chạy."""
+
+    def _process(self, image, roi):
+        raise ValueError(f"{self.name} đo từ kết quả các bước khác, không chạy trực tiếp trên ảnh: dùng trong Pipeline")
+
+    @abstractmethod
+    def _process_results(self, results: list[ToolResult], field: str | None) -> ToolResult:
+        """Thuật toán chính."""
+
+    def run_results(self, results: list[ToolResult], field: str | None = None) -> ToolResult:
+        """Như Tool.run: đo thời gian, bắt lỗi. Không ra số ⇒ success=False (không phải "không đạt")."""
+        t0 = time.perf_counter()
+        try:
+            r = self._process_results(results, field)
+        except Exception as exc:
+            r = ToolResult(self.name, success=False, message=f"{type(exc).__name__}: {exc}")
+        r.elapsed_ms = (time.perf_counter() - t0) * 1000
+        return r
+
+
 def draw_graphics(image: np.ndarray, graphics: list[Graphic]) -> np.ndarray:
     """Vẽ danh sách Graphic lên ảnh xám, trả về ảnh BGR (dùng làm ToolResult.overlay).
 

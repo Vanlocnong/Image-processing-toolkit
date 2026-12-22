@@ -20,6 +20,7 @@ import json
 from pathlib import Path
 
 from ..core.pipeline import Pipeline
+from .. import tools as _tools  # noqa: F401  nạp mọi Tool vào Tool._registry, nếu không from_dict báo "Không biết Tool"
 
 
 def save_pipeline(path, pipeline: Pipeline, image_path: str | None = None) -> Path:

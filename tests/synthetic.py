@@ -246,8 +246,9 @@ def plate_to_image(pose: tuple[float, float, float], u, v):
 
 
 def make_plate(pose=(320.0, 240.0, 0.0), width=640, height=480, slot_width=None, mark=True, spot=False,
-               blur=1.0, noise=2.0, seed=0, ss=4) -> np.ndarray:
-    """Ảnh uint8 của tấm chi tiết ở tư thế `pose`. slot_width: đổi bề rộng rãnh (ảnh lỗi); mark=False: mất dấu F."""
+               hole_shift=(0.0, 0.0), hole_r=None, blur=1.0, noise=2.0, seed=0, ss=4) -> np.ndarray:
+    """Ảnh uint8 của tấm chi tiết ở tư thế `pose`. slot_width: đổi bề rộng rãnh (ảnh lỗi); mark=False: mất dấu F.
+    hole_shift: khoan lệch lỗ PHẢI (du, dv) px trong hệ tấm; hole_r: đổi bán kính lỗ phải (buổi 12)."""
     x0, y0, a = pose
     t = np.deg2rad(a)
     L = PLATE["levels"]
@@ -270,8 +271,9 @@ def make_plate(pose=(320.0, 240.0, 0.0), width=640, height=480, slot_width=None,
     W2, H2 = PLATE["size"][0] / 2, PLATE["size"][1] / 2
     plate = box(u, v, -W2, -H2, W2, H2)
     cut = box(u, v, su - sw / 2, sv - sh / 2, su + sw / 2, sv + sh / 2)
-    for hu, hv in PLATE["holes"]:
-        cut = np.maximum(cut, disc(u, v, hu, hv, PLATE["hole_r"]))
+    (lu, lv), (ru, rv) = PLATE["holes"]
+    cut = np.maximum(cut, disc(u, v, lu, lv, PLATE["hole_r"]))
+    cut = np.maximum(cut, disc(u, v, ru + hole_shift[0], rv + hole_shift[1], hole_r or PLATE["hole_r"]))
     img = L["bg"] + (L["plate"] - L["bg"]) * plate * (1 - cut)
     if mark:
         m = np.zeros_like(u)
@@ -325,4 +327,28 @@ def plate_pipeline(train_image: np.ndarray, train_pose=(320.0, 240.0, 0.0)):
                                    expected_count=0),
                RotatedRectROI(*at(0, 55), 160, 90, a), fixture="fx_2lo")
     p.train(train_image)
+    return p
+
+
+# Bản vẽ của tấm chi tiết: (tên bước, mode, nguồn, field, danh nghĩa, dung sai −, dung sai +). Buổi 12.
+# Danh nghĩa lấy từ PLATE; dung sai do ta tự đặt cho ví dụ.
+PLATE_GAUGES = (
+    ("g_rong_ranh", "value", ("be_rong_ranh",), "width", 24.0, 0.10, 0.10),
+    ("g_r_trai", "value", ("lo_trai",), "r", 22.0, 0.20, 0.20),
+    ("g_r_phai", "value", ("lo_phai",), "r", 22.0, 0.20, 0.20),
+    ("g_kc_2lo", "distance", ("lo_trai", "lo_phai"), None, 240.0, 0.15, 0.15),
+    ("g_lo_trai_canh", "point_line", ("lo_trai", "canh_tren"), None, 180.0, 0.15, 0.15),
+    ("g_lo_phai_canh", "point_line", ("lo_phai", "canh_tren"), None, 180.0, 0.15, 0.15),
+    ("g_song_song", "angle", ("canh_tren", "fx_2lo"), None, 0.0, 0.10, 0.10),
+)
+
+
+def plate_gauge_pipeline(train_image: np.ndarray, train_pose=(320.0, 240.0, 0.0)):
+    """plate_pipeline + 7 phép đo có dung sai (PLATE_GAUGES)."""
+    from vision_toolkit.tools import GaugeTool
+
+    p = plate_pipeline(train_image, train_pose)
+    p.name = "tam_chi_tiet_do_luong"
+    for name, mode, sources, field, nominal, tm, tp in PLATE_GAUGES:
+        p.add_gauge(name, GaugeTool(mode=mode, nominal=nominal, tol_minus=tm, tol_plus=tp), *sources, field=field)
     return p

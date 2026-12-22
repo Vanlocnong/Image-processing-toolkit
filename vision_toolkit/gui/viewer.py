@@ -23,6 +23,7 @@ io/tool_file.py. Mở lại thì viewer chỉ việc chọn tool, điền form, 
 Pipeline (buổi 11): menu Pipeline → mở file job (.json), chạy trên ảnh đang mở (F6). Khung "Pipeline" bên trái
 liệt kê từng bước + trạng thái; ROI đã dời theo Fixture vẽ màu xanh lơ, trục Fixture đỏ (x) / lục (y).
 PgDown / PgUp: ảnh kế tiếp / trước trong cùng thư mục ⇒ duyệt nhanh cả loạt ảnh, pipeline tự chạy lại.
+Gauge (buổi 12): bấm đúp dòng Gauge (hoặc nút "Dung sai…") để sửa danh nghĩa / dung sai rồi chạy lại ngay.
 Viewer chỉ gọi Pipeline.run(image) và hiển thị; Fixture/Pipeline nằm ở core/.
 """
 from __future__ import annotations
@@ -33,7 +34,8 @@ from pathlib import Path
 import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QColor, QKeySequence, QPixmap
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDockWidget, QDoubleSpinBox, QFileDialog,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDockWidget,
+                               QDoubleSpinBox, QFileDialog,
                                QFormLayout, QGroupBox, QHeaderView, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
                                QPushButton, QScrollArea, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
@@ -42,14 +44,14 @@ from ..io.image_source import load_gray
 from ..io.pipeline_file import load_pipeline, save_pipeline
 from ..io.tool_file import load_tool, save_tool
 from ..core.fixture import FixtureError
-from ..core.pipeline import Pipeline, PipelineResult
+from ..core.pipeline import GaugeStep, Pipeline, PipelineResult
 from ..tools.pattern_match import train_template
 from . import roi_edit as re_
 from .image_view import ImageView
 from .qt_image import gray_to_qimage
 from .profile_plot import ProfilePlot
 from ..core.params import Param
-from .tool_registry import TOOLS, ToolSpec
+from .tool_registry import GAUGE, PIPELINE_SPECS, TOOLS, ToolSpec
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 SAMPLES_DIR = ROOT_DIR / "samples" / "images"
@@ -349,7 +351,7 @@ class MainWindow(QMainWindow):
         lay.addWidget(self.pipe_name)
         row = QHBoxLayout()
         for text, slot in (("Mở…", self.load_pipeline_dialog), ("Chạy (F6)", self.run_pipeline),
-                           ("Train lại", self.train_pipeline)):
+                           ("Train lại", self.train_pipeline), ("Dung sai…", self.edit_gauge_dialog)):
             b = QPushButton(text)
             b.clicked.connect(slot)
             row.addWidget(b)
@@ -370,8 +372,9 @@ class MainWindow(QMainWindow):
         self.pipe_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.pipe_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.pipe_table.itemSelectionChanged.connect(self._pipeline_row_selected)
+        self.pipe_table.cellDoubleClicked.connect(lambda *_: self.edit_gauge_dialog())
         lay.addWidget(self.pipe_table, 1)
-        hint = QLabel("Bấm một dòng: bảng Kết quả bên phải hiện chi tiết bước đó.")
+        hint = QLabel("Bấm một dòng: bảng Kết quả bên phải hiện chi tiết bước đó. Bấm đúp dòng Gauge: sửa dung sai.")
         hint.setStyleSheet("color: gray")
         hint.setWordWrap(True)
         lay.addWidget(hint)
@@ -415,6 +418,7 @@ class MainWindow(QMainWindow):
         self._action(p, "Mở Pipeline…", "Ctrl+Shift+P", self.load_pipeline_dialog)
         self._action(p, "Chạy Pipeline", "F6", self.run_pipeline)
         self._action(p, "Train lại Fixture trên ảnh này", "", self.train_pipeline)
+        self._action(p, "Sửa dung sai Gauge đang chọn…", "", self.edit_gauge_dialog)
         self._action(p, "Lưu Pipeline…", "", self.save_pipeline_dialog)
         self._action(p, "Đóng Pipeline", "", self.close_pipeline)
 
@@ -708,8 +712,61 @@ class MainWindow(QMainWindow):
         path, _ = QFileDialog.getSaveFileName(self, "Lưu Pipeline", str(JOBS_DIR / f"{self.pipeline.name}.json"),
                                               PIPELINE_FILTER)
         if path:
-            save_pipeline(path, self.pipeline, str(self.path) if self.path else None)
+            save_pipeline(path, self.pipeline, self._train_image_ref())
             self.statusBar().showMessage(f"Đã lưu Pipeline vào {path}")
+
+    def _train_image_ref(self) -> str | None:
+        """Ảnh ghi trong file job: phải là ảnh TRAIN, không phải ảnh đang mở (sửa buổi 12: trước đây ghi nhầm
+        ảnh đang mở). Nằm trong thư mục dự án thì ghi đường dẫn tương đối để file dùng được trên máy khác."""
+        img = self.pipeline_train_image
+        if img is None:
+            return None
+        try:
+            return Path(img).resolve().relative_to(ROOT_DIR).as_posix()
+        except ValueError:
+            return str(img)
+
+    # --- Gauge (buổi 12) ---
+
+    def _selected_gauge(self) -> GaugeStep | None:
+        rows = {i.row() for i in self.pipe_table.selectedItems()}
+        if self.pipeline is None or not rows:
+            return None
+        step = self.pipeline.steps[min(rows)]
+        return step if isinstance(step, GaugeStep) else None
+
+    def edit_gauge_dialog(self):
+        """Hộp thoại sửa dung sai của dòng Gauge đang chọn. "Gì được đo" (mode, nguồn) không đổi ở đây."""
+        step = self._selected_gauge()
+        if step is None:
+            self.statusBar().showMessage("Chọn một dòng Gauge trong bảng Pipeline trước")
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"Dung sai — {step.name}")
+        form = ParamForm([p for p in GAUGE.params if p.name != "mode"], lambda *_: None)
+        for name in form.widgets:
+            form.set_value(name, getattr(step.tool, name))
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dlg.accept)
+        buttons.rejected.connect(dlg.reject)
+        lay = QVBoxLayout(dlg)
+        lay.addWidget(form)
+        lay.addWidget(QLabel("Chỉ đổi trong bộ nhớ. Muốn giữ lại: Pipeline ▸ Lưu Pipeline…"))
+        lay.addWidget(buttons)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self.apply_gauge(step.name, form.values())
+
+    def apply_gauge(self, name: str, params: dict) -> bool:
+        """Áp dung sai mới rồi chạy lại Pipeline. Sai (âm, cả hai phía đều không giới hạn) ⇒ báo lỗi, giữ giá trị cũ."""
+        try:
+            self.pipeline.step(name).tool.set_params(**params)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Dung sai không hợp lệ", str(exc))
+            return False
+        self.run_pipeline()
+        self.pipe_table.selectRow(self.pipeline.names().index(name))
+        self._pipeline_row_selected()
+        return True
 
     def load_pipeline_file(self, path) -> bool:
         try:
@@ -807,7 +864,7 @@ class MainWindow(QMainWindow):
         if st.kind == "fixture":
             v = r.values
             return f"dời ({v['dx']:+.2f}, {v['dy']:+.2f}) px, xoay {v['dangle_deg']:+.3f}°"
-        spec = TOOLS.get(r.tool_name)
+        spec = PIPELINE_SPECS.get(r.tool_name)
         text = spec.summary(r) if spec else ""
         if r.message:
             text = f"{text} · {r.message}" if text else r.message
@@ -818,7 +875,11 @@ class MainWindow(QMainWindow):
         self.pipe_table.setRowCount(len(steps))
         for i, step in enumerate(steps):
             st = res.steps.get(step.name) if res else None
-            tool = "Fixture ← " + ", ".join(step.sources) if hasattr(step, "sources") else step.tool.name
+            if isinstance(step, GaugeStep):
+                src = f"{step.sources[0]}.{step.field}" if step.field else ", ".join(step.sources)
+                tool = f"Gauge {step.tool.mode} ← {src}"
+            else:
+                tool = "Fixture ← " + ", ".join(step.sources) if hasattr(step, "sources") else step.tool.name
             if hasattr(step, "fixture") and isinstance(step.fixture, str):
                 tool += f"  [{step.fixture}]"
             if st is None:
@@ -856,8 +917,8 @@ class MainWindow(QMainWindow):
             rows_ = [["gốc x", f"{v['x']:.3f}"], ["gốc y", f"{v['y']:.3f}"], ["góc (°)", f"{v['angle_deg']:.3f}"],
                      ["dời x so với train", f"{v['dx']:+.3f}"], ["dời y so với train", f"{v['dy']:+.3f}"],
                      ["xoay so với train (°)", f"{v['dangle_deg']:+.3f}"], ["nguồn", ", ".join(v["sources"])]]
-        elif r.success and r.tool_name in TOOLS:
-            cols, rows_ = TOOLS[r.tool_name].table(r)
+        elif r.success and r.tool_name in PIPELINE_SPECS:
+            cols, rows_ = PIPELINE_SPECS[r.tool_name].table(r)
         else:
             cols, rows_ = [], []
         self.table.clear()

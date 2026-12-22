@@ -23,6 +23,7 @@ from pathlib import Path
 
 from ..core.roi import ROI
 from ..core.tool import Tool
+from .. import tools as _tools  # noqa: F401  nạp mọi Tool vào Tool._registry (nếu không: "Không biết Tool")
 
 FORMAT = "vision_toolkit.tool"
 VERSION = 1

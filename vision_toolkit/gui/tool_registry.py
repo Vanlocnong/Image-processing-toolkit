@@ -15,6 +15,7 @@ from ..core.tool import Tool, ToolResult
 from ..tools.caliper import DARK_TO_LIGHT, CaliperTool
 from ..tools.blob import BlobTool
 from ..tools.circle_line_fit import CircleFinderTool, LineFinderTool
+from ..tools.gauge import GaugeTool
 from ..tools.histogram import HistogramTool
 from ..tools.pattern_match import PatternMatchTool
 
@@ -223,3 +224,39 @@ PATTERN_MATCH = ToolSpec(
 
 TOOLS: dict[str, ToolSpec] = {s.name: s for s in (CALIPER, LINE_FINDER, CIRCLE_FINDER, BLOB, HISTOGRAM,
                                                   PATTERN_MATCH)}
+
+
+# --- Gauge (buổi 12): chỉ chạy trong Pipeline (đo từ kết quả bước khác) nên KHÔNG nằm trong ô chọn Tool ---
+
+def _num(v, unit="", fmt=".3f"):
+    return "không giới hạn" if v is None else f"{v:{fmt}}{unit}"
+
+
+def _gauge_table(r: ToolResult):
+    v = r.values
+    if "measured" not in v:
+        return [], []
+    u = v["unit"] if v["unit"] in ("", "°") else " " + v["unit"]
+    usage = "—" if v["usage"] is None else f"{v['usage'] * 100:.0f} %"
+    return ["đại lượng", "giá trị"], [
+        ["đo được", _num(v["measured"], u)], ["danh nghĩa", _num(v["nominal"], u)],
+        ["giới hạn dưới", _num(v["lower"], u)], ["giới hạn trên", _num(v["upper"], u)],
+        ["sai lệch", _num(v["deviation"], u, "+.3f")], ["đã dùng dung sai", usage],
+        ["kết luận", "ĐẠT" if r.passed else "KHÔNG ĐẠT"]]
+
+
+def _gauge_summary(r: ToolResult) -> str:
+    v = r.values
+    if "measured" not in v:
+        return ""
+    u = v["unit"] if v["unit"] in ("", "°") else " " + v["unit"]
+    lo = "−∞" if v["lower"] is None else f"{v['lower']:.3f}"
+    hi = "+∞" if v["upper"] is None else f"{v['upper']:.3f}"
+    return f"{v['measured']:.3f}{u}   [{lo} … {hi}]"
+
+
+GAUGE = ToolSpec(tool_cls=GaugeTool, roi_kinds=(), table=_gauge_table, summary=_gauge_summary,
+                 description="Đo từ kết quả các bước trước rồi so dung sai.")
+
+# Tra cách trình bày theo tên Tool cho khung Pipeline: mọi Tool + các Tool chỉ có trong Pipeline
+PIPELINE_SPECS: dict[str, ToolSpec] = {**TOOLS, GAUGE.name: GAUGE}
