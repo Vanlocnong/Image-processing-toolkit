@@ -1,0 +1,17 @@
+VISION TOOLKIT VIEWER
+
+Cách chạy: giải nén cả thư mục rồi bấm đúp VisionViewer.exe. Không cần cài Python.
+Phải giữ thư mục _internal nằm cạnh VisionViewer.exe.
+
+Lần đầu Windows có thể hiện "Windows protected your PC", vì file chưa có chữ ký số.
+Nếu bạn tự build hoặc tải từ đúng repo của dự án: bấm "More info" rồi "Run anyway".
+
+Thử nhanh: menu Pipeline > Mở Pipeline, chọn buoi12_do_luong.json, rồi PgDown để duyệt ảnh.
+
+Job bạn lưu    : Documents\VisionToolkit\jobs
+File log lỗi   : %LOCALAPPDATA%\VisionToolkit\viewer.log
+Gỡ bỏ          : xóa thư mục này (và hai chỗ trên nếu muốn).
+
+Phần mềm dùng Qt / PySide6 (LGPLv3), OpenCV (Apache 2.0), NumPy (BSD), Python (PSF).
+Giấy phép đầy đủ ở thư mục licenses. Các DLL của Qt nằm riêng trong _internal\PySide6 nên có thể thay
+bằng bản Qt khác, theo yêu cầu của LGPL.

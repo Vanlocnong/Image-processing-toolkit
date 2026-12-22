@@ -33,7 +33,7 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QColor, QKeySequence, QPixmap
+from PySide6.QtGui import QAction, QColor, QIcon, QKeySequence, QPixmap
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDockWidget,
                                QDoubleSpinBox, QFileDialog,
                                QFormLayout, QGroupBox, QHeaderView, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
@@ -46,6 +46,8 @@ from ..io.tool_file import load_tool, save_tool
 from ..core.fixture import FixtureError
 from ..core.pipeline import GaugeStep, Pipeline, PipelineResult
 from ..tools.pattern_match import train_template
+from .. import __version__
+from . import app_paths, crash_log
 from . import roi_edit as re_
 from .image_view import ImageView
 from .qt_image import gray_to_qimage
@@ -53,11 +55,10 @@ from .profile_plot import ProfilePlot
 from ..core.params import Param
 from .tool_registry import GAUGE, PIPELINE_SPECS, TOOLS, ToolSpec
 
-ROOT_DIR = Path(__file__).resolve().parents[2]
+ROOT_DIR = app_paths.resource_root()                  # mã nguồn: thư mục dự án; bản .exe: thư mục _internal
 SAMPLES_DIR = ROOT_DIR / "samples" / "images"
 PLATE_DIR = ROOT_DIR / "samples" / "plate"          # ảnh tấm chi tiết cho Pipeline + Fixture (buổi 11)
 IMAGE_EXTS = {".png", ".bmp", ".tif", ".tiff", ".jpg", ".jpeg"}
-JOBS_DIR = Path(__file__).resolve().parents[1] / "jobs"
 TOOL_FILTER = "Tool + ROI (*.json);;Tất cả (*)"
 PIPELINE_FILTER = "Pipeline (*.json);;Tất cả (*)"
 IMAGE_FILTER = "Ảnh (*.png *.bmp *.tif *.tiff *.jpg *.jpeg);;Tất cả (*)"
@@ -422,6 +423,21 @@ class MainWindow(QMainWindow):
         self._action(p, "Lưu Pipeline…", "", self.save_pipeline_dialog)
         self._action(p, "Đóng Pipeline", "", self.close_pipeline)
 
+        h = self.menuBar().addMenu("&Trợ giúp")
+        self._action(h, "Giới thiệu…", "", self.show_about)
+
+    def about_text(self) -> str:
+        """Phiên bản + chỗ để file: thứ đầu tiên cần hỏi khi máy khác báo lỗi."""
+        from .self_test import lib_versions
+        kind = "bản đóng gói (.exe)" if app_paths.is_frozen() else "chạy từ mã nguồn"
+        libs = ", ".join(f"{k} {v}" for k, v in lib_versions().items())
+        return (f"Vision Toolkit {__version__}, {kind}\nPython {sys.version.split()[0]}, {libs}\n\n"
+                f"Job lưu tại: {app_paths.user_jobs_dir()}\nFile log khi có lỗi: {app_paths.log_file()}\n\n"
+                "Giao diện dùng Qt / PySide6 (giấy phép LGPLv3). Xử lý ảnh dùng OpenCV (Apache 2.0) và NumPy (BSD).")
+
+    def show_about(self):
+        QMessageBox.about(self, "Giới thiệu", self.about_text())
+
     def _action(self, menu, text, shortcut, slot):
         a = QAction(text, self)
         a.setShortcut(QKeySequence(shortcut))
@@ -563,15 +579,23 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ lưu / mở Tool + ROI
 
+    def _save_dir(self) -> Path:
+        """Thư mục gợi ý khi lưu job; tạo nếu chưa có. Không tạo được thì vẫn cho người dùng tự chọn chỗ khác."""
+        d = app_paths.user_jobs_dir()
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            self.statusBar().showMessage(f"Không tạo được {d}: {exc}")
+        return d
+
     def save_tool_dialog(self):
-        JOBS_DIR.mkdir(exist_ok=True)
-        path, _ = QFileDialog.getSaveFileName(self, "Lưu Tool + ROI", str(JOBS_DIR / f"{self.spec().name}.json"),
-                                              TOOL_FILTER)
+        path, _ = QFileDialog.getSaveFileName(self, "Lưu Tool + ROI",
+                                              str(self._save_dir() / f"{self.spec().name}.json"), TOOL_FILTER)
         if path:
             self.save_tool_file(path)
 
     def load_tool_dialog(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Mở Tool + ROI", str(JOBS_DIR), TOOL_FILTER)
+        path, _ = QFileDialog.getOpenFileName(self, "Mở Tool + ROI", str(app_paths.open_jobs_dir()), TOOL_FILTER)
         if path:
             self.load_tool_file(path)
 
@@ -583,7 +607,11 @@ class MainWindow(QMainWindow):
         if tool is None:
             return False
         roi = self.view.roi.to_roi() if self.view.roi is not None else None
-        save_tool(path, tool, roi, str(self.path) if self.path else None)
+        try:
+            save_tool(path, tool, roi, app_paths.image_ref(self.path))
+        except OSError as exc:
+            QMessageBox.warning(self, "Không lưu được", str(exc))
+            return False
         self.statusBar().showMessage(f"Đã lưu {tool.name} + ROI vào {path}")
         return True
 
@@ -609,8 +637,8 @@ class MainWindow(QMainWindow):
             self.hidden_params = {k: v for k, v in params.items() if k not in shown}
             if spec.trainable:
                 self._set_template(tool.template, None)
-            img = info.get("image")
-            if self.image is None and img and Path(img).is_file():
+            img = app_paths.resolve_image(info.get("image"))
+            if self.image is None and img and img.is_file():
                 self.open_image(img)
             if shape is not None:
                 self.roi_editor.set_kind(shape.kind)
@@ -701,7 +729,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ Pipeline (buổi 11)
 
     def load_pipeline_dialog(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Mở Pipeline", str(JOBS_DIR), PIPELINE_FILTER)
+        path, _ = QFileDialog.getOpenFileName(self, "Mở Pipeline", str(app_paths.open_jobs_dir()), PIPELINE_FILTER)
         if path:
             self.load_pipeline_file(path)
 
@@ -709,22 +737,20 @@ class MainWindow(QMainWindow):
         if self.pipeline is None:
             self.statusBar().showMessage("Chưa có Pipeline để lưu")
             return
-        path, _ = QFileDialog.getSaveFileName(self, "Lưu Pipeline", str(JOBS_DIR / f"{self.pipeline.name}.json"),
-                                              PIPELINE_FILTER)
+        path, _ = QFileDialog.getSaveFileName(self, "Lưu Pipeline",
+                                              str(self._save_dir() / f"{self.pipeline.name}.json"), PIPELINE_FILTER)
         if path:
-            save_pipeline(path, self.pipeline, self._train_image_ref())
-            self.statusBar().showMessage(f"Đã lưu Pipeline vào {path}")
+            self.save_pipeline_file(path)
 
-    def _train_image_ref(self) -> str | None:
-        """Ảnh ghi trong file job: phải là ảnh TRAIN, không phải ảnh đang mở (sửa buổi 12: trước đây ghi nhầm
-        ảnh đang mở). Nằm trong thư mục dự án thì ghi đường dẫn tương đối để file dùng được trên máy khác."""
-        img = self.pipeline_train_image
-        if img is None:
-            return None
+    def save_pipeline_file(self, path) -> bool:
+        """Ảnh ghi trong file job phải là ảnh TRAIN, không phải ảnh đang mở (sửa buổi 12)."""
         try:
-            return Path(img).resolve().relative_to(ROOT_DIR).as_posix()
-        except ValueError:
-            return str(img)
+            save_pipeline(path, self.pipeline, app_paths.image_ref(self.pipeline_train_image))
+        except OSError as exc:                 # hết chỗ, thư mục chỉ đọc...
+            QMessageBox.warning(self, "Không lưu được Pipeline", str(exc))
+            return False
+        self.statusBar().showMessage(f"Đã lưu Pipeline vào {path}")
+        return True
 
     # --- Gauge (buổi 12) ---
 
@@ -776,16 +802,12 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Không mở được Pipeline: {exc}")
             return False
         self.pipeline = pipe
-        self.pipeline_train_image = None
         self.pipe_name.setText(f"<b>{pipe.name}</b> — {len(pipe.steps)} bước"
                                + ("" if pipe.trained else "  ·  <span style='color:#e05050'>chưa train</span>"))
         self._fill_pipeline_table(None)
-        img = info.get("image")
-        if img and not Path(img).is_absolute():
-            img = ROOT_DIR / img                  # đường dẫn tương đối trong file job: tính từ thư mục dự án
-        if img:
-            self.pipeline_train_image = Path(img)  # để báo rõ khi "Train lại" trên ảnh khác
-        if self.image is None and img and Path(img).is_file():
+        img = app_paths.resolve_image(info.get("image"))
+        self.pipeline_train_image = img           # để báo rõ khi "Train lại" trên ảnh khác
+        if self.image is None and img and img.is_file():
             self.open_image(img)                  # → set_image → tự chạy pipeline
         elif self.image is not None:
             self.run_pipeline()
@@ -944,10 +966,24 @@ class MainWindow(QMainWindow):
             f"x = {x:8.2f}   y = {y:8.2f}   pixel ({col}, {row}) = {val}   ·   zoom {self.view.zoom() * 100:.0f} %")
 
 
+def _parse_self_test(args: list[str]) -> tuple[str, str | None] | None:
+    """`--self-test bao_cao.json [anh_chup.png]` → (báo cáo, ảnh chụp)."""
+    if not args or args[0] != "--self-test":
+        return None
+    return (args[1] if len(args) > 1 else "self_test.json", args[2] if len(args) > 2 else None)
+
+
 def main(argv=None):
     argv = sys.argv if argv is None else argv
+    test = _parse_self_test(argv[1:])
     app = QApplication.instance() or QApplication(argv)
     app.setStyle("Fusion")
+    from .self_test import app_icon_path
+    app.setWindowIcon(QIcon(str(app_icon_path())))
+    crash_log.install(app_paths.log_file(), f"Vision Toolkit {__version__}", show_dialog=test is None)
+    if test:
+        from .self_test import run
+        return run(*test)
     w = MainWindow()
     w.show()
     if len(argv) > 1:
