@@ -1,0 +1,205 @@
+"""Bản đóng gói tự kiểm tra chính nó (buổi 13).
+
+    VisionViewer.exe --self-test bao_cao.json          (hoặc: python -m vision_toolkit.gui.viewer --self-test ...)
+
+Mở viewer thật, chạy job mẫu trên cả bộ ảnh tấm chi tiết, thử từng việc hay hỏng khi đóng gói, ghi kết quả ra file
+JSON. Mã thoát 0 = đạt hết. Bản .exe không có console nên phải ghi ra file, print() không đi đâu cả.
+
+Báo cáo có mọi số đo, nên chạy một lần từ mã nguồn, một lần từ .exe rồi so (dong_goi/compare_self_test.py) là biết
+đóng gói có làm đổi kết quả đo không.
+"""
+from __future__ import annotations
+
+import json
+import os
+import platform
+import sys
+import tempfile
+import traceback
+from pathlib import Path
+
+from .. import __version__
+from . import app_paths
+
+DAT, KHONG_DAT, LOI = "ĐẠT", "KHÔNG ĐẠT", "LỖI"
+EXPECTED = {     # kết luận đúng của job buổi 12 trên từng ảnh (docs/buoi12_gauge.md, mục 4)
+    "train": DAT, "lech_1_doi": DAT, "lech_2_xoay_nho": DAT, "lech_3_xoay_am": DAT, "lech_4_xoay_lon": DAT,
+    "lech_5_nguoc": DAT, "lech_6_xoay_lech": DAT,
+    "loi_lo_khoan_lech": KHONG_DAT, "loi_lo_nho": KHONG_DAT, "loi_ranh_27": KHONG_DAT, "loi_vet_ban": KHONG_DAT,
+    "loi_mat_dau_F": LOI,
+}
+TOOL_JOBS = ("vidu_blob_parts", "vidu_caliper_bar_slanted", "vidu_circlefinder_circle_defect")
+
+
+def _numbers(value, prefix: str, out: dict) -> None:
+    """Gom mọi số trong dict lồng nhau thành {"a.b.0.c": số}."""
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if k != "elapsed_ms":                       # thời gian chạy đổi mỗi lần, không phải số đo
+                _numbers(v, f"{prefix}.{k}", out)
+    elif isinstance(value, (list, tuple)):
+        for i, v in enumerate(value):
+            _numbers(v, f"{prefix}.{i}", out)
+    elif isinstance(value, (int, float)) and not isinstance(value, bool):
+        out[prefix] = float(value)
+
+
+def _inside(path: str, roots: list[Path]) -> bool:
+    p = Path(path).resolve()
+    return any(p.is_relative_to(r) for r in roots)
+
+
+def loaded_dlls() -> list[str]:
+    """Mọi file .dll/.pyd tiến trình này đang nạp (chỉ Windows)."""
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    psapi = ctypes.WinDLL("psapi", use_last_error=True)
+    k32.GetCurrentProcess.restype = wintypes.HANDLE
+    k32.GetModuleFileNameW.argtypes = [wintypes.HMODULE, wintypes.LPWSTR, wintypes.DWORD]
+    psapi.EnumProcessModules.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.HMODULE), wintypes.DWORD,
+                                         ctypes.POINTER(wintypes.DWORD)]
+    mods, need = (wintypes.HMODULE * 4096)(), wintypes.DWORD()
+    if not psapi.EnumProcessModules(k32.GetCurrentProcess(), mods, ctypes.sizeof(mods), ctypes.byref(need)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    out, buf = [], ctypes.create_unicode_buffer(32768)
+    for h in mods[:need.value // ctypes.sizeof(wintypes.HMODULE)]:
+        if k32.GetModuleFileNameW(h, buf, len(buf)):
+            out.append(buf.value)
+    return out
+
+
+def outside_files() -> list[str]:
+    """File mà bản đóng gói đang mượn từ BÊN NGOÀI thư mục của nó. Khác rỗng ⇒ sang máy khác có thể không chạy.
+
+    DLL trong C:\\Windows (hệ điều hành, driver) thì máy nào cũng có, không tính."""
+    app = [app_paths.resource_root().resolve(), Path(sys.executable).resolve().parent]
+    # Đường dẫn tương đối: module nén trong kho của PyInstaller, chỉ là cái tên chứ không phải file trên đĩa.
+    bad = [f for m in list(sys.modules.values())
+           if (f := getattr(m, "__file__", None)) and Path(f).is_absolute() and not _inside(f, app)]
+    if sys.platform == "win32":
+        ok = app + [Path(os.environ.get("SystemRoot", r"C:\Windows")).resolve()]
+        bad += [f for f in loaded_dlls() if not _inside(f, ok)]
+    return sorted(set(bad))
+
+
+def run(report_path: str | Path, screenshot: str | Path | None = None) -> int:
+    """Chạy mọi bước; bước hỏng không chặn bước sau. Trả 0 nếu đạt hết, 1 nếu có bước hỏng."""
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    checks: list[dict] = []
+    numbers: dict[str, float] = {}
+    # Hộp thoại sẽ treo vô hạn vì không ai bấm OK: trong lúc tự kiểm tra, biến nó thành lỗi.
+    saved_warning = QMessageBox.warning
+
+    def no_dialog(_parent, title, text, *a, **k):
+        raise AssertionError(f"hộp thoại: {title}: {text}")
+
+    def check(name, fn):
+        try:
+            checks.append({"name": name, "ok": True, "detail": str(fn() or "")})
+        except Exception as exc:
+            checks.append({"name": name, "ok": False, "detail": f"{type(exc).__name__}: {exc}",
+                           "traceback": traceback.format_exc()})
+
+    from .viewer import MainWindow
+    app = QApplication.instance()
+    win = MainWindow()
+    win.show()
+    app.processEvents()
+    root = app_paths.resource_root()
+
+    def verdict(res):
+        return DAT if res.passed else KHONG_DAT if res.success else LOI
+
+    def open_job():
+        assert win.load_pipeline_file(app_paths.bundled_jobs_dir() / "buoi12_do_luong.json"), "không mở được job"
+        assert win.image is not None, "không mở được ảnh train ghi trong job"
+        return f"{len(win.pipeline.steps)} bước"
+
+    def plate(stem):
+        assert win.open_image(root / "samples" / "plate" / f"{stem}.png")
+        res = win.pipeline_result
+        _numbers(res.to_dict()["steps"], f"plate.{stem}", numbers)
+        assert verdict(res) == EXPECTED[stem], f"ra {verdict(res)}, đúng phải là {EXPECTED[stem]}"
+        return verdict(res)
+
+    def tool_job(stem):
+        fresh = MainWindow()                # cửa sổ mới: thử cả việc tự mở ảnh theo đường dẫn tương đối
+        try:
+            assert fresh.load_tool_file(app_paths.bundled_jobs_dir() / f"{stem}.json"), "không mở được file"
+            assert fresh.image is not None, "không tự mở được ảnh ghi trong file"
+            r = fresh.last_result
+            assert r is not None and r.success, "tool không chạy được"
+            _numbers(r.to_dict(), f"tool.{stem}", numbers)
+            return r.tool_name
+        finally:
+            fresh.close()
+
+    def save_unicode():
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "Thư mục có dấu" / "job thử.json"
+            p.parent.mkdir()
+            win.save_pipeline_file(p)
+            assert win.load_pipeline_file(p), "không mở lại được"
+        return "lưu + mở lại OK"
+
+    def user_dir_writable():
+        d = app_paths.user_jobs_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=d):
+            pass
+        return str(d)
+
+    def self_contained():
+        if not app_paths.is_frozen():
+            return "bỏ qua (đang chạy từ mã nguồn)"
+        bad = outside_files()
+        assert not bad, "đang dùng file bên ngoài gói: " + "; ".join(bad[:10])
+        return "mọi module và DLL nằm trong gói hoặc của Windows"
+
+    try:
+        QMessageBox.warning = staticmethod(no_dialog)
+        check("mở job mẫu + ảnh train", open_job)
+        for stem in EXPECTED:
+            check(f"ảnh {stem}", lambda s=stem: plate(s))
+        for stem in TOOL_JOBS:
+            check(f"tool {stem}", lambda s=stem: tool_job(s))
+        check("đường dẫn có dấu tiếng Việt", save_unicode)
+        check("ghi được vào thư mục người dùng", user_dir_writable)
+        check("có đủ ảnh mẫu và icon", lambda: _bundled(root))
+        check("không mượn file ngoài gói", self_contained)
+        if screenshot:
+            def shot():
+                win.open_image(root / "samples" / "plate" / "loi_lo_khoan_lech.png")
+                app.processEvents()
+                assert win.grab().save(str(screenshot)), "không lưu được ảnh"
+            check("chụp cửa sổ", shot)
+    finally:
+        QMessageBox.warning = saved_warning
+        win.close()
+
+    ok = all(c["ok"] for c in checks)
+    report = {"ok": ok, "version": __version__, "frozen": app_paths.is_frozen(),
+              "python": platform.python_version(), "os": platform.platform(), "libs": lib_versions(),
+              "checks": checks, "numbers": numbers}
+    Path(report_path).write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+    return 0 if ok else 1
+
+
+def _bundled(root: Path) -> str:
+    n = {d: len(list((root / "samples" / d).glob("*.png"))) for d in ("images", "plate", "public")}
+    assert all(n.values()), f"thiếu ảnh mẫu: {n}"
+    assert app_icon_path().is_file(), "thiếu icon"
+    return str(n)
+
+
+def app_icon_path() -> Path:
+    return app_paths.resource_root() / "vision_toolkit" / "gui" / "vision_viewer.ico"
+
+
+def lib_versions() -> dict[str, str]:
+    """Lấy từ chính thư viện, không từ importlib.metadata: bản đóng gói không chắc có metadata."""
+    import cv2
+    import numpy
+    import PySide6
+    return {"numpy": numpy.__version__, "opencv": cv2.__version__, "PySide6": PySide6.__version__}

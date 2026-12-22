@@ -1,0 +1,61 @@
+# Buổi 13: mỗi Pull Request, GitHub mượn cho ta máy Windows để chạy test và đóng gói viewer thành .exe.
+# Tải kết quả: tab Actions > lần chạy > mục Artifacts (cần đăng nhập GitHub).
+name: Test và đóng gói (Windows)
+
+on:
+  pull_request:
+  workflow_dispatch:          # nút "Run workflow" để chạy tay
+
+permissions:
+  contents: read              # chỉ đọc code, không cho workflow sửa repo
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.15"}
+      - run: pip install -r dong_goi/requirements-build.txt -e ".[dev,gui]" pytest-xdist
+      - run: python -m pytest -q -n auto
+        env: {QT_QPA_PLATFORM: offscreen}
+
+  dong-goi:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.15"}
+      - run: pip install -r dong_goi/requirements-build.txt -e .
+      - run: python dong_goi/build.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: VisionViewer-windows
+          path: dist/VisionViewer
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: {name: bao-cao, path: output/dong_goi}
+
+  # Bằng chứng "không cần Python": máy Windows KHÁC, không tải code, không cài gì, chỉ có thư mục đã đóng gói.
+  may-khac:
+    needs: dong-goi
+    runs-on: windows-2022
+    steps:
+      - uses: actions/download-artifact@v8
+        with: {name: VisionViewer-windows, path: "Thư mục thử có dấu"}
+      - name: Chạy .exe với PATH chỉ còn Windows
+        shell: powershell
+        run: |
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          if (Get-Command python -ErrorAction SilentlyContinue) { throw "van con python trong PATH" }
+          $exe = (Get-ChildItem -Recurse -Filter VisionViewer.exe).FullName
+          # .exe kiểu cửa sổ: PowerShell không tự chờ, phải có -Wait
+          $p = Start-Process $exe -ArgumentList '--self-test', "$pwd\may-khac.json", "$pwd\may-khac.png" -Wait -PassThru
+          $r = Get-Content may-khac.json -Raw -Encoding UTF8 | ConvertFrom-Json
+          $r.checks | ForEach-Object { "$($_.ok)  $($_.name): $($_.detail)" }
+          "He dieu hanh: $($r.os)  Python trong goi: $($r.python)  frozen: $($r.frozen)"
+          if ($p.ExitCode -ne 0 -or -not $r.frozen) { throw "tu kiem tra khong dat, ma thoat $($p.ExitCode)" }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: {name: may-khac, path: "may-khac.*"}

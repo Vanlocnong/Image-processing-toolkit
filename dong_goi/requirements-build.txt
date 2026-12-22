@@ -1,0 +1,6 @@
+# Phiên bản dùng để đóng gói, ghi cố định để hôm nay hay năm sau build ra cùng một thứ.
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+numpy==2.5.5
+opencv-python-headless==5.1.0.95
+PySide6-Essentials==6.12.1

@@ -7,3 +7,7 @@ output/
 
 # buổi 9: repo nháp của bài tập gỡ xung đột (tạo bằng tao_repo_nhap.py)
 exercises/buoi9/bt2_xung_dot_merge/repo_nhap/
+
+# buổi 13: đóng gói
+build/
+dist/
