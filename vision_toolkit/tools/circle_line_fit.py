@@ -34,7 +34,7 @@ from ..core.params import Param
 from ..core.roi import ROI, AnnulusROI, RectROI, RotatedRectROI
 from ..core.tool import Graphic, Tool, ToolResult, draw_graphics
 from ..core.transform import Transform2D
-from .caliper import DARK_TO_LIGHT, LIGHT_TO_DARK, POLARITIES, CaliperTool
+from .caliper import DARK_TO_LIGHT, LIGHT_TO_DARK, POLARITIES, CaliperTool, peak_fit_param
 
 # =====================================================================================================
 # Tầng 1: hàm fit thuần NumPy
@@ -287,6 +287,7 @@ def _finder_params(n_default: int, n_min: int, min_points_default: int, scan: tu
         Param("filter_sigma", "float", 1.0, label="Lọc Gauss σ (px)", minimum=0, maximum=10, step=0.1),
         Param("contrast_threshold", "float", 10.0, label="Ngưỡng tương phản", minimum=0, maximum=65535,
               decimals=1),
+        peak_fit_param(),
         # Tham số kỹ thuật: không hiện trên viewer nhưng vẫn lưu vào JSON.
         Param("min_points", "int", min_points_default, label="Số điểm tối thiểu", minimum=n_min, maximum=720,
               hidden=True),
@@ -297,11 +298,13 @@ def _finder_params(n_default: int, n_min: int, min_points_default: int, scan: tu
 
 class _FinderBase(Tool):
     """Phần chung của hai Finder: chạy từng caliper, chọn cạnh, đóng gói điểm. Không đặt `name` ⇒ không đăng ký."""
+    OLD_FILE_PARAMS = CaliperTool.OLD_FILE_PARAMS
 
     def _configure(self):
         # Caliper con dựng lại mỗi khi tham số đổi (set_params), để không bao giờ dùng giá trị cũ.
         self._caliper = CaliperTool(direction="x", polarity=self.polarity, filter_sigma=self.filter_sigma,
-                                    contrast_threshold=self.contrast_threshold, mode="edges")
+                                    contrast_threshold=self.contrast_threshold, subpixel=self.subpixel,
+                                    mode="edges")
 
     def _measure(self, image, rois: list[RotatedRectROI]) -> list[dict | None]:
         """Chạy caliper trên từng ROI con, trả về điểm cạnh được chọn (hoặc None nếu không thấy cạnh)."""
@@ -375,6 +378,7 @@ class LineFinderTool(_FinderBase):
     polarity            "any", "dark_to_light", "light_to_dark" (theo chiều quét +u)
     edge_pick           "strongest" (tương phản lớn nhất) hoặc "first" (gặp đầu tiên theo chiều quét)
     outliers            "ransac" (mặc định) hoặc "none" (LSQ trên mọi điểm)
+    subpixel            cách fit đỉnh của từng caliper, xem CaliperTool
     inlier_tol          RANSAC: |residual| ≤ inlier_tol (px) mới là inlier
     min_points          ít hơn số điểm dùng được này thì success = False
 

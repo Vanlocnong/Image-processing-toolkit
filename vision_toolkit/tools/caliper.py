@@ -5,7 +5,7 @@ Năm bước, mỗi bước là một hàm nhỏ test riêng được:
     ảnh trong ROI ──project_profile──▶ profile 1D p[i]   (trung bình ⟂ hướng quét, giảm nhiễu)
                   ──gradient─────────▶ g[i]              (cạnh = chỗ độ sáng đổi nhanh nhất)
                   ──find_peaks───────▶ các đỉnh của |g|  (dấu của g = polarity)
-                  ──subpixel_parabola▶ i + δ             (đỉnh thật nằm giữa hai pixel)
+                  ──PEAK_FITS────────▶ i + δ             (đỉnh thật nằm giữa hai pixel; "gauss" hoặc "parabola")
                   ──pair_edges───────▶ bề rộng           (chỉ khi mode="pair")
 
 Quy ước tọa độ: tâm pixel là số nguyên (pixel 150 phủ từ 149.5 đến 150.5).
@@ -22,6 +22,8 @@ sát mép thì bộ lọc thiếu dữ liệu một phía và vị trí bị ké
 """
 from __future__ import annotations
 
+import math
+
 import cv2
 import numpy as np
 
@@ -32,6 +34,7 @@ from ..core.tool import Graphic, Tool, ToolResult, draw_graphics
 DARK_TO_LIGHT = "dark_to_light"
 LIGHT_TO_DARK = "light_to_dark"
 POLARITIES = (DARK_TO_LIGHT, LIGHT_TO_DARK, "any")
+DEFAULT_PEAK_FIT = "gauss"
 
 
 def project_profile(patch: np.ndarray, direction: str = "x") -> np.ndarray:
@@ -102,6 +105,33 @@ def subpixel_parabola(g_minus: float, g0: float, g_plus: float) -> float:
     return 0.0 if denom == 0 else float((g_minus - g_plus) / (2 * denom))
 
 
+def subpixel_gauss(g_minus: float, g0: float, g_plus: float) -> float:
+    """Độ lệch δ của đỉnh hình chuông Gauss đi qua 3 điểm: parabol trên ln|g| (buổi 14).
+
+    Vì sao: ống kính làm mờ cạnh gần giống Gauss, nên gradient của cạnh là một hình chuông A·exp(−(x − c)²/2s²).
+    ln của nó = ln A − (x − c)²/2s², ĐÚNG là một parabol đỉnh tại c, với mọi s. Fit parabol thẳng lên g thì chỉ
+    gần đúng, sai số đổi theo phần lẻ của vị trí cạnh.
+    ln là hàm tăng nên không đổi mẫu nào lớn nhất: nếu g₀ là cực trị thì vẫn |δ| ≤ 0.5.
+    Hàng xóm bằng 0 hoặc trái dấu thì không lấy ln được (cạnh cực nét khi tắt lọc, hoặc toàn nhiễu): dùng parabol.
+    Giới hạn: cạnh cực nét (σ mờ dưới khoảng 0.4 px) không còn giống Gauss, khi đó parabol thường đúng hơn.
+    """
+    s = 1.0 if g0 > 0 else -1.0
+    a, b, c = s * g_minus, s * g0, s * g_plus
+    if min(a, b, c) <= 0:
+        return subpixel_parabola(g_minus, g0, g_plus)
+    return subpixel_parabola(math.log(a), math.log(b), math.log(c))
+
+
+PEAK_FITS = {"gauss": subpixel_gauss, "parabola": subpixel_parabola}
+
+
+def peak_fit_param() -> Param:
+    """Tham số "subpixel", dùng chung cho Caliper và hai Finder để ba tool không lệch nhau."""
+    return Param("subpixel", "choice", DEFAULT_PEAK_FIT, label="Fit đỉnh", choices=tuple(PEAK_FITS),
+                 tooltip="gauss: parabol trên ln(gradient), đúng với cạnh mờ kiểu quang học · "
+                         "parabola: cách cũ, hợp với cạnh cực nét (gần như không mờ)")
+
+
 def pair_edges(edges: list[dict], polarity: str = "any",
                expected_width: float | None = None) -> tuple[dict, dict] | None:
     """Chọn một cặp (A, B) gồm hai cạnh kế nhau, ngược polarity. None nếu không có.
@@ -127,6 +157,7 @@ class CaliperTool(Tool):
     polarity            loại cạnh cần tìm; ở mode="pair" là polarity của cạnh thứ nhất.
     filter_sigma        độ mịn Gauss trên profile (px), 0 = tắt.
     contrast_threshold  độ chênh mức xám tối thiểu qua cạnh.
+    subpixel            cách tìm đỉnh gradient giữa hai pixel: "gauss" (parabol trên ln|g|) hoặc "parabola".
     max_edges           mode="edges": chỉ giữ N cạnh tương phản cao nhất. mode="pair" không dùng.
     expected_width      mode="pair": ưu tiên cặp có bề rộng gần giá trị này (px).
 
@@ -136,6 +167,7 @@ class CaliperTool(Tool):
     """
     name = "Caliper"
     ROI_TYPES = (RectROI, RotatedRectROI)
+    OLD_FILE_PARAMS = {"subpixel": "parabola"}        # file lưu trước buổi 14: đo ra đúng số cũ
     PARAMS = (
         Param("mode", "choice", "edges", label="Chế độ", choices=("edges", "pair"),
               tooltip="edges: liệt kê cạnh · pair: đo bề rộng giữa hai cạnh ngược polarity"),
@@ -145,6 +177,7 @@ class CaliperTool(Tool):
         Param("filter_sigma", "float", 1.0, label="Lọc Gauss σ (px)", minimum=0, maximum=10, step=0.1),
         Param("contrast_threshold", "float", 10.0, label="Ngưỡng tương phản", minimum=0, maximum=65535,
               decimals=1),
+        peak_fit_param(),
         Param("max_edges", "int", None, label="Số cạnh tối đa", minimum=0, maximum=1000, optional=True,
               tooltip="0 = không giới hạn"),
         Param("expected_width", "float", None, label="Bề rộng kỳ vọng (px)", minimum=0, maximum=1e5,
@@ -162,10 +195,11 @@ class CaliperTool(Tool):
 
         profile = project_profile(patch, self.direction)
         g = gradient(profile, self.filter_sigma)
+        fit = PEAK_FITS[self.subpixel]
         # Chế độ cặp cần thấy cả hai polarity thì mới ghép được.
         wanted = "any" if self.mode == "pair" else self.polarity
         edges = [{
-            "pos": origin + i + subpixel_parabola(g[i - 1], g[i], g[i + 1]),
+            "pos": origin + i + fit(g[i - 1], g[i], g[i + 1]),
             "polarity": DARK_TO_LIGHT if g[i] > 0 else LIGHT_TO_DARK,
             "contrast": edge_contrast(g, i),
         } for i in find_peaks(g, wanted, self.contrast_threshold)]

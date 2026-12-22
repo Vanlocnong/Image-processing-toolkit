@@ -13,6 +13,7 @@
       "inlier_tol": 0.5,
       "filter_sigma": 1.0,
       "contrast_threshold": 10.0,
+      "subpixel": "gauss",
       "min_points": 5,
       "ransac_iterations": 100,
       "seed": 0

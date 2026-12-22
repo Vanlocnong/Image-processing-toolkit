@@ -133,12 +133,15 @@ class Tool(ABC):
     Ba thuộc tính LỚP (ClassVar: khai báo một lần cho cả loại Tool, không phải cho từng đối tượng):
         name       tên, cũng là khóa trong sổ đăng ký Tool._registry (from_dict tra tên → lớp)
         PARAMS     danh sách Param: nguồn duy nhất về tham số (mặc định, khoảng hợp lệ, nhãn GUI)
+        OLD_FILE_PARAMS  {tên: giá trị} cho tham số thêm SAU khi đã có file lưu: file cũ thiếu tham số đó thì
+                   dùng giá trị này thay cho mặc định mới, để job đã lưu không tự đổi số đo.
         ROI_TYPES  các lớp ROI nhận được; () = mọi loại. ROI_REQUIRED = True nếu bắt buộc có ROI.
 
     Giá trị tham số lưu thành thuộc tính ĐỐI TƯỢNG (self.sigma...), mỗi Tool một bản riêng.
     """
     name: ClassVar[str] = "Tool"
     PARAMS: ClassVar[tuple[Param, ...]] = ()
+    OLD_FILE_PARAMS: ClassVar[dict[str, Any]] = {}
     ROI_TYPES: ClassVar[tuple[type, ...]] = ()
     ROI_REQUIRED: ClassVar[bool] = False
     _registry: ClassVar[dict[str, type["Tool"]]] = {}
@@ -215,7 +218,7 @@ class Tool(ABC):
         cls = Tool._registry.get(d.get("tool"))
         if cls is None:
             raise ValueError(f"Không biết Tool {d.get('tool')!r}. Có: {sorted(Tool._registry)}")
-        return cls._from_parts(d.get("params", {}), d.get("state", {}))
+        return cls._from_parts({**cls.OLD_FILE_PARAMS, **d.get("params", {})}, d.get("state", {}))
 
     @classmethod
     def _from_parts(cls, params: dict, state: dict) -> "Tool":
