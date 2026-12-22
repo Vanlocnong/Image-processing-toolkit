@@ -12,7 +12,7 @@ Bộ tool xử lý ảnh xám kiểu Cognex VisionPro, tự viết bằng Python
 
 Các tool được nối bằng Pipeline/Job cấu hình JSON, sau này có GUI vẽ ROI.
 
-**Trạng thái:** Giai đoạn 4 (Pipeline + Fixture + Gauge). Có lớp nền `ROI` (gồm `RotatedRectROI`), `Tool`, `HistogramTool`, `CaliperTool` (dò nhiều cạnh subpixel, đo bề rộng cặp cạnh, quét theo hướng bất kỳ), `LineFinderTool` và `CircleFinderTool` (N caliper + fit TLS / tròn hình học, RANSAC loại ngoại lai), `AnnulusROI`, `BlobTool` (ngưỡng Otsu/cố định, gán nhãn 4/8 lân cận, đo diện tích/trọng tâm/góc cứng hoặc mềm subpixel, lọc), `PatternMatchTool` (NCC bất biến độ sáng, đỉnh subpixel, nhiều kết quả, tìm cả góc xoay −180..180° với pyramid thô → tinh), viewer PySide6 (vẽ ROI chữ nhật/xoay/vành khuyên bằng chuột, train mẫu, chạy Tool, xem overlay, histogram + ngưỡng), bộ ảnh mẫu tổng hợp, ảnh thật công khai để kiểm chứng, công cụ kiểm tra môi trường `python -m vision_toolkit`, chuẩn hóa Tool + ROI (buổi 10), **Pipeline + Fixture** (buổi 11: ROI tự đi theo vật, fixture thô → tinh, lỗi định vị thì bỏ qua bước phụ thuộc), **Gauge** (buổi 12: đo khoảng cách / góc giữa các bước, so dung sai) và 355 test.
+**Trạng thái:** Giai đoạn 4 (Pipeline + Fixture + Gauge). Có lớp nền `ROI` (gồm `RotatedRectROI`), `Tool`, `HistogramTool`, `CaliperTool` (dò nhiều cạnh subpixel, đo bề rộng cặp cạnh, quét theo hướng bất kỳ), `LineFinderTool` và `CircleFinderTool` (N caliper + fit TLS / tròn hình học, RANSAC loại ngoại lai), `AnnulusROI`, `BlobTool` (ngưỡng Otsu/cố định, gán nhãn 4/8 lân cận, đo diện tích/trọng tâm/góc cứng hoặc mềm subpixel, lọc), `PatternMatchTool` (NCC bất biến độ sáng, đỉnh subpixel, nhiều kết quả, tìm cả góc xoay −180..180° với pyramid thô → tinh), viewer PySide6 (vẽ ROI chữ nhật/xoay/vành khuyên bằng chuột, train mẫu, chạy Tool, xem overlay, histogram + ngưỡng), bộ ảnh mẫu tổng hợp, ảnh thật công khai để kiểm chứng, công cụ kiểm tra môi trường `python -m vision_toolkit`, chuẩn hóa Tool + ROI (buổi 10), **Pipeline + Fixture** (buổi 11: ROI tự đi theo vật, fixture thô → tinh, lỗi định vị thì bỏ qua bước phụ thuộc), **Gauge** (buổi 12: đo khoảng cách / góc giữa các bước, so dung sai), **đóng gói thử thành .exe** (buổi 13: chạy trên Windows không cần Python) và 370 test.
 
 ## Cài đặt (Windows, PowerShell)
 
@@ -40,11 +40,17 @@ python scripts\validate_fixture.py   # buổi 11: Fixture trên 24 tư thế ng�
 python -m vision_toolkit.gui.viewer vision_toolkit\jobs\buoi11_tam_chi_tiet.json   # mở viewer với Pipeline mẫu
 python -m vision_toolkit.gui.viewer vision_toolkit\jobs\buoi12_do_luong.json   # buổi 12: Pipeline có Gauge (dung sai)
 python scripts\validate_gauge.py     # buổi 12: độ lặp và độ tuyến tính của phép đo so với dung sai (~1 phút)
+python dong_goi\build.py              # buổi 13: đóng gói viewer thành dist\VisionViewer\VisionViewer.exe (cài dong_goi\requirements-build.txt trước)
 python -m vision_toolkit               # "bác sĩ": Python/venv nào, nạp code từ đâu, thư viện, git, module bị che khuất
 ```
 
 Git và cách Python tìm module (venv, `pip install -e`, `sys.path`, `python -m`): xem
 [docs/buoi9_git_va_module.md](docs/buoi9_git_va_module.md).
+
+## Bản .exe
+
+Mỗi Pull Request, GitHub Actions chạy test và đóng gói viewer trên máy Windows; tải ở mục Artifacts của lần chạy. Cách build, cách
+kiểm tra và những gì còn thiếu để phát hành: [docs/buoi13_dong_goi.md](docs/buoi13_dong_goi.md).
 
 ## Khái niệm cốt lõi
 

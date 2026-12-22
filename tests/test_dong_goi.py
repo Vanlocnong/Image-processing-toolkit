@@ -26,7 +26,8 @@ def app():
 
 @pytest.fixture
 def frozen(tmp_path, monkeypatch):
-    """Giả làm bản đóng gói: PyInstaller chỉ đặt đúng hai biến này."""
+    """Giả làm bản đóng gói. PyInstaller đặt frozen, _MEIPASS; sys.executable là chính file .exe."""
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "goi" / "VisionViewer.exe"))
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path / "goi"), raising=False)
     monkeypatch.setenv("HOME", str(tmp_path / "nha"))
