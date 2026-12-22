@@ -109,6 +109,7 @@ thấy được. Hai phép thử xác nhận (ảnh không nhiễu, 12 tư thế
 Cột cuối gợi ý cách sửa: cạnh mờ kiểu Gauss có gradient hình chuông Gauss, và ln của Gauss **đúng là** một parabol, nên lấy ln trước
 rồi mới fit thì không còn sai số mô hình. Chưa đưa vào Caliper trong buổi này: nó đổi kết quả của mọi tool dùng Caliper
 (LineFinder, CircleFinder) và cần thử với nhiễu và ảnh thật trước. Sai số hiện tại vẫn trong mục tiêu 0.05 px đã chốt.
+**Đã sửa ở buổi 14**: [buoi14_fit_dinh_gauss.md](buoi14_fit_dinh_gauss.md). Số trong mục 5 này là số đo trước khi sửa.
 
 Bài học: **độ lặp tốt không có nghĩa là đo đúng**. Kiểm phép đo phải thử ở nhiều kích thước (độ tuyến tính), nhất là sát giới hạn.
 

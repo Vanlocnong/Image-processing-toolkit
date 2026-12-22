@@ -49,18 +49,19 @@ SEARCH_ROI = RectROI(180, 50, 200, 170)
 # Mỗi "phép đo" là một hàm ảnh → (x, y) hoặc (x,) để so dịch chuyển.
 # ----------------------------------------------------------------------------------------------------
 
-def measurements(cam: np.ndarray, coins: np.ndarray) -> dict:
+def measurements(cam: np.ndarray, coins: np.ndarray, fit: str = "gauss") -> dict:
+    """fit = cách fit đỉnh của Caliper và hai Finder (buổi 14)."""
     tpl = train_template(cam, TEMPLATE_ROI)
     pm = PatternMatchTool(tpl)
-    circle = CircleFinderTool(n_calipers=36)                     # inlier_tol mặc định 0.5 px
-    circle_tol1 = CircleFinderTool(n_calipers=36, inlier_tol=1.0)
+    circle = CircleFinderTool(n_calipers=36, subpixel=fit)                     # inlier_tol mặc định 0.5 px
+    circle_tol1 = CircleFinderTool(n_calipers=36, inlier_tol=1.0, subpixel=fit)
     coin_roi = AnnulusROI(213, 193, 14, 32)                       # đồng xu hàng 3, cột 4
     blob_roi = RectROI(180, 160, 66, 66)
     blob_hard = BlobTool(polarity="light", threshold_mode="fixed", threshold=130, min_area=300)
     blob_soft = BlobTool(polarity="light", threshold_mode="fixed", threshold=130, softness=60, min_area=300)
-    line = LineFinderTool()
+    line = LineFinderTool(subpixel=fit)
     line_roi = RectROI(400, 125, 25, 50)                          # cạnh trái tòa nhà cao, camera.png
-    cal = CaliperTool(max_edges=1)
+    cal = CaliperTool(max_edges=1, subpixel=fit)
     cal_roi = RectROI(400, 140, 25, 20)
 
     def pm_xy(img):

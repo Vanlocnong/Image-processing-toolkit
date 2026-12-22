@@ -6,10 +6,13 @@ import cv2
 import numpy as np
 import pytest
 
-from tests.synthetic import make_bars, make_edge
+from tests.synthetic import make_bars, make_edge, make_plate
 from vision_toolkit.core import CircleROI, RectROI
 from vision_toolkit.tools import CaliperTool
-from vision_toolkit.tools.caliper import edge_contrast, gradient, project_profile, subpixel_parabola
+from vision_toolkit.core.tool import Tool
+from vision_toolkit.tools import CircleFinderTool, LineFinderTool
+from vision_toolkit.tools.caliper import (edge_contrast, gradient, project_profile, subpixel_gauss,
+                                          subpixel_parabola)
 
 IMG_DIR = Path(__file__).resolve().parents[1] / "samples" / "images"
 TOL = 0.05                # px, sai số một cạnh
@@ -157,3 +160,75 @@ def test_uint16_image():
 def test_subpixel_sweep(edge_x):
     r = CaliperTool().run(make_edge(edge_x), RectROI(100, 70, 100, 100))
     assert r["edges"][0]["pos"] == pytest.approx(edge_x, abs=TOL)
+
+
+# --- 9. fit đỉnh "gauss" (buổi 14) ---
+
+@pytest.mark.parametrize("c", [-0.5, -0.3, 0.0, 0.17, 0.5])
+@pytest.mark.parametrize("sign", [1, -1])
+def test_gauss_fit_is_exact_on_gaussian_peak(c, sign):
+    """Đỉnh hình chuông: ln là parabol nên đúng tuyệt đối. Parabol thẳng lên gradient thì lệch khi c lẻ."""
+    g = [sign * 80 * np.exp(-(x - c) ** 2 / (2 * 1.3 ** 2)) for x in (-1, 0, 1)]
+    assert subpixel_gauss(*g) == pytest.approx(c, abs=1e-9)
+    if c in (-0.3, 0.17):
+        assert abs(subpixel_parabola(*g) - c) > 0.01
+
+
+@pytest.mark.parametrize("g", [(0, 80, 60), (-5, 80, 60), (0, -80, -60), (0, 80, 0)])
+def test_gauss_fit_falls_back_when_log_is_undefined(g):
+    assert subpixel_gauss(*g) == subpixel_parabola(*g)
+
+
+def test_gauss_fit_stays_within_half_pixel_of_any_peak():
+    rng = np.random.default_rng(0)
+    for a, c in rng.uniform(1e-9, 80, (500, 2)):
+        assert abs(subpixel_gauss(a, 80, c)) <= 0.5
+
+
+@pytest.mark.parametrize("sigma,worst", [(1.0, 0.002), (0.0, 0.005)])
+def test_gauss_fit_removes_bias_on_blurred_edge(sigma, worst):
+    """Quét phần lẻ, ảnh 16 bit không nhiễu: sai số gauss gần 0, parabol thì tới khoảng 0.02 (0.03 khi tắt lọc)."""
+    def err(fit):
+        t = CaliperTool(subpixel=fit, filter_sigma=sigma, contrast_threshold=2560)
+        return max(abs(t.run(make_edge(150 + d, height=20, noise=0, dtype=np.uint16))["edges"][0]["pos"] - 150 - d)
+                   for d in np.arange(0, 1, 0.1))
+    assert err("gauss") < worst
+    assert err("parabola") > 0.015
+
+
+def test_razor_sharp_edge_is_where_parabola_wins():
+    """Giới hạn đã biết của gauss: cạnh không mờ. Vẫn dưới mục tiêu 0.05 px khi có lọc σ = 1."""
+    def err(fit):
+        return max(abs(CaliperTool(subpixel=fit).run(make_edge(150 + d, height=20, blur=0, noise=0))["edges"][0]["pos"]
+                       - 150 - d) for d in np.arange(0, 1, 0.1))
+    assert err("parabola") < 0.005 < err("gauss") < 0.04
+
+
+@pytest.mark.parametrize("cls", [CaliperTool, LineFinderTool, CircleFinderTool])
+def test_old_file_without_subpixel_keeps_old_numbers(cls):
+    """File lưu trước buổi 14 không có "subpixel": phải mở ra với parabola, không theo mặc định mới."""
+    d = cls().to_dict()
+    assert d["params"].pop("subpixel") == "gauss"
+    assert Tool.from_dict(d).subpixel == "parabola"
+    d["params"]["subpixel"] = "gauss"
+    assert Tool.from_dict(d).subpixel == "gauss"
+
+
+@pytest.mark.parametrize("cls", [LineFinderTool, CircleFinderTool])
+def test_finders_pass_subpixel_to_their_caliper(cls):
+    t = cls(subpixel="parabola")
+    assert t._caliper.subpixel == "parabola"
+    t.set_params(subpixel="gauss")
+    assert t._caliper.subpixel == "gauss"
+
+
+@pytest.mark.parametrize("width", [23.6, 24.4])
+def test_slot_width_has_no_bias_when_roi_is_centred(width):
+    """Phát hiện của buổi 12: Fixture đặt ROI giữa rãnh nên sai số parabol của hai cạnh cộng lại (~0.035 px)."""
+    def bias(fit):
+        t = CaliperTool(mode="pair", polarity="light_to_dark", subpixel=fit)
+        # Tấm đặt sao cho tâm rãnh (u = 40, v = −55) nằm đúng (60, 60), tức giữa hai cạnh là một tâm pixel.
+        return np.mean([t.run(make_plate((20, 115, 0), width=120, height=120, slot_width=width, seed=s),
+                              RectROI(30, 45, 61, 30))["width"] for s in range(8)]) - width
+    assert abs(bias("gauss")) < 0.012
+    assert abs(bias("parabola")) > 0.02

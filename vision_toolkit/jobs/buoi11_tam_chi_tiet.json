@@ -54,6 +54,7 @@
           "inlier_tol": 1.0,
           "filter_sigma": 1.0,
           "contrast_threshold": 10.0,
+          "subpixel": "gauss",
           "min_points": 5,
           "ransac_iterations": 100,
           "seed": 0
@@ -85,6 +86,7 @@
           "inlier_tol": 1.0,
           "filter_sigma": 1.0,
           "contrast_threshold": 10.0,
+          "subpixel": "gauss",
           "min_points": 5,
           "ransac_iterations": 100,
           "seed": 0
@@ -109,9 +111,9 @@
         "lo_phai"
       ],
       "train_pose": {
-        "tx": 199.99273467995718,
-        "ty": 299.99720049094736,
-        "angle_deg": -0.0019690592972716674,
+        "tx": 199.9933575825552,
+        "ty": 299.99745883794645,
+        "angle_deg": -0.0017137625533599776,
         "scale": 1.0
       }
     },
@@ -126,6 +128,7 @@
           "polarity": "light_to_dark",
           "filter_sigma": 1.0,
           "contrast_threshold": 10.0,
+          "subpixel": "gauss",
           "max_edges": null,
           "expected_width": null
         }
@@ -154,6 +157,7 @@
           "inlier_tol": 0.5,
           "filter_sigma": 1.0,
           "contrast_threshold": 10.0,
+          "subpixel": "gauss",
           "min_points": 3,
           "ransac_iterations": 100,
           "seed": 0

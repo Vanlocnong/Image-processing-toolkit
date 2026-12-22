@@ -12,7 +12,7 @@ Bộ tool xử lý ảnh xám kiểu Cognex VisionPro, tự viết bằng Python
 
 Các tool được nối bằng Pipeline/Job cấu hình JSON, sau này có GUI vẽ ROI.
 
-**Trạng thái:** Giai đoạn 4 (Pipeline + Fixture + Gauge). Có lớp nền `ROI` (gồm `RotatedRectROI`), `Tool`, `HistogramTool`, `CaliperTool` (dò nhiều cạnh subpixel, đo bề rộng cặp cạnh, quét theo hướng bất kỳ), `LineFinderTool` và `CircleFinderTool` (N caliper + fit TLS / tròn hình học, RANSAC loại ngoại lai), `AnnulusROI`, `BlobTool` (ngưỡng Otsu/cố định, gán nhãn 4/8 lân cận, đo diện tích/trọng tâm/góc cứng hoặc mềm subpixel, lọc), `PatternMatchTool` (NCC bất biến độ sáng, đỉnh subpixel, nhiều kết quả, tìm cả góc xoay −180..180° với pyramid thô → tinh), viewer PySide6 (vẽ ROI chữ nhật/xoay/vành khuyên bằng chuột, train mẫu, chạy Tool, xem overlay, histogram + ngưỡng), bộ ảnh mẫu tổng hợp, ảnh thật công khai để kiểm chứng, công cụ kiểm tra môi trường `python -m vision_toolkit`, chuẩn hóa Tool + ROI (buổi 10), **Pipeline + Fixture** (buổi 11: ROI tự đi theo vật, fixture thô → tinh, lỗi định vị thì bỏ qua bước phụ thuộc), **Gauge** (buổi 12: đo khoảng cách / góc giữa các bước, so dung sai), **đóng gói thử thành .exe** (buổi 13: chạy trên Windows không cần Python) và 370 test.
+**Trạng thái:** Giai đoạn 4 (Pipeline + Fixture + Gauge). Có lớp nền `ROI` (gồm `RotatedRectROI`), `Tool`, `HistogramTool`, `CaliperTool` (dò nhiều cạnh subpixel, đo bề rộng cặp cạnh, quét theo hướng bất kỳ), `LineFinderTool` và `CircleFinderTool` (N caliper + fit TLS / tròn hình học, RANSAC loại ngoại lai), `AnnulusROI`, `BlobTool` (ngưỡng Otsu/cố định, gán nhãn 4/8 lân cận, đo diện tích/trọng tâm/góc cứng hoặc mềm subpixel, lọc), `PatternMatchTool` (NCC bất biến độ sáng, đỉnh subpixel, nhiều kết quả, tìm cả góc xoay −180..180° với pyramid thô → tinh), viewer PySide6 (vẽ ROI chữ nhật/xoay/vành khuyên bằng chuột, train mẫu, chạy Tool, xem overlay, histogram + ngưỡng), bộ ảnh mẫu tổng hợp, ảnh thật công khai để kiểm chứng, công cụ kiểm tra môi trường `python -m vision_toolkit`, chuẩn hóa Tool + ROI (buổi 10), **Pipeline + Fixture** (buổi 11: ROI tự đi theo vật, fixture thô → tinh, lỗi định vị thì bỏ qua bước phụ thuộc), **Gauge** (buổi 12: đo khoảng cách / góc giữa các bước, so dung sai), **đóng gói thử thành .exe** (buổi 13: chạy trên Windows không cần Python), **sửa độ lệch Caliper** (buổi 14: fit đỉnh trên ln của gradient) và 395 test.
 
 ## Cài đặt (Windows, PowerShell)
 
@@ -40,6 +40,7 @@ python scripts\validate_fixture.py   # buổi 11: Fixture trên 24 tư thế ng�
 python -m vision_toolkit.gui.viewer vision_toolkit\jobs\buoi11_tam_chi_tiet.json   # mở viewer với Pipeline mẫu
 python -m vision_toolkit.gui.viewer vision_toolkit\jobs\buoi12_do_luong.json   # buổi 12: Pipeline có Gauge (dung sai)
 python scripts\validate_gauge.py     # buổi 12: độ lặp và độ tuyến tính của phép đo so với dung sai (~1 phút)
+python scripts\validate_subpixel.py  # buổi 14: hai cách fit đỉnh, theo độ nét, nhiễu, ảnh thật, rãnh, lỗ (dưới 1 phút)
 python dong_goi\build.py              # buổi 13: đóng gói viewer thành dist\VisionViewer\VisionViewer.exe (cài dong_goi\requirements-build.txt trước)
 python -m vision_toolkit               # "bác sĩ": Python/venv nào, nạp code từ đâu, thư viện, git, module bị che khuất
 ```
@@ -89,8 +90,10 @@ r = CaliperTool(mode="pair", expected_width=80).run(img, RectROI(80, 20, 160, 20
 print(r["width"], r["edges"])                         # r.overlay là ảnh BGR để xem
 ```
 
-Đặt ROI cắt ngang cạnh, cạnh cách hai đầu ROI ít nhất khoảng 6 px. Sai số hệ thống của parabol
-3 điểm với cạnh mờ kiểu quang học: tối đa khoảng 0.02 px khi `filter_sigma=1`, 0.04 px khi tắt lọc.
+Đặt ROI cắt ngang cạnh, cạnh cách hai đầu ROI ít nhất khoảng 6 px. Đỉnh gradient được
+fit theo `subpixel="gauss"` (parabol trên ln của gradient): với cạnh mờ kiểu quang học (σ mờ ≥ 0.5 px) và `filter_sigma=1`, sai số hệ
+thống dưới 0.005 px, so với tối đa 0.024 px của `"parabola"`. Cạnh cực nét thì ngược lại. Chi tiết và số đo:
+[docs/buoi14_fit_dinh_gauss.md](docs/buoi14_fit_dinh_gauss.md).
 
 ![Đo bề rộng thanh sáng bằng Caliper](docs/images/caliper_bar_width.png)
 
@@ -107,7 +110,7 @@ from vision_toolkit.core import RotatedRectROI
 
 img = make_slanted_bars([(-40.15, 40.15)], angle_deg=5)    # thanh rộng 80.3 px nghiêng 5°
 r = CaliperTool(mode="pair").run(img, RotatedRectROI(159.5, 119.5, 160, 30, angle_deg=5))
-print(r["width"])                                          # ≈ 80.33; ROI thẳng trục cho ≈ 80.6
+print(r["width"])                                          # ≈ 80.30; ROI thẳng trục cho ≈ 80.6
 ```
 
 Góc ROI phải khớp góc vật: lệch δ thì bề rộng dài ra w/cos δ. Với thanh 80 px, lệch quá khoảng 1° là
