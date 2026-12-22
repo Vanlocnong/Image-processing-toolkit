@@ -419,3 +419,53 @@ def test_retrain_on_shifted_image_explains_why(win, app, monkeypatch):
     assert win.pipeline_result.passed
     win.open_image(root / "samples" / "plate" / "train.png")
     assert win.train_pipeline() and win.pipeline_result.passed
+
+
+# --- Gauge (buổi 12) ---
+
+def test_gauge_rows_edit_tolerance_and_save(win, app, tmp_path, monkeypatch):
+    from pathlib import Path
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+    from vision_toolkit.io.pipeline_file import load_pipeline
+    root = Path(__file__).resolve().parents[1]
+    assert win.load_pipeline_file(root / "vision_toolkit" / "jobs" / "buoi12_do_luong.json")
+    assert win.pipeline_result.passed and win.tool_combo.findText("Gauge") == -1      # chỉ dùng trong Pipeline
+    win.open_image(root / "samples" / "plate" / "loi_ranh_27.png")
+    row = win.pipeline.names().index("g_rong_ranh")
+    assert win.pipe_table.item(row, 1).text() == "KHÔNG ĐẠT" and "KHÔNG ĐẠT" in win.pipe_verdict.text()
+    assert "be_rong_ranh.width" in win.pipe_table.item(row, 3).text()
+    win.pipe_table.selectRow(row)
+    app.processEvents()
+    assert win.table.rowCount() == 7 and "27.0" in win.table.item(0, 1).text()
+    # nới dung sai ⇒ chạy lại ngay, ĐẠT; giá trị sai ⇒ báo lỗi, giữ giá trị cũ
+    assert win.apply_gauge("g_rong_ranh", {"nominal": 24.0, "tol_minus": 0.1, "tol_plus": 3.1})
+    assert win.pipeline_result.passed and win.pipe_table.item(row, 1).text() == "OK"
+    shown = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: shown.append(a[2]))
+    assert not win.apply_gauge("g_rong_ranh", {"tol_minus": None, "tol_plus": None}) and shown
+    # lưu khi đang mở ảnh LỖI: file job vẫn phải ghi ảnh TRAIN, dung sai mới được giữ
+    out = tmp_path / "job.json"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(out), ""))
+    win.save_pipeline_dialog()
+    p, info = load_pipeline(out)
+    assert info["image"] == "samples/plate/train.png" and p.step("g_rong_ranh").tool.tol_plus == 3.1
+
+
+def test_gauge_dialog_shows_current_values(win, app, monkeypatch):
+    from pathlib import Path
+    from PySide6.QtWidgets import QDialog, QDoubleSpinBox
+    root = Path(__file__).resolve().parents[1]
+    win.load_pipeline_file(root / "vision_toolkit" / "jobs" / "buoi12_do_luong.json")
+
+    def fake_exec(dlg):
+        spins = {s.objectName(): s for s in dlg.findChildren(QDoubleSpinBox)}
+        assert spins["nominal"].value() == 24.0 and spins["tol_plus"].value() == 0.1
+        spins["tol_minus"].setValue(spins["tol_minus"].minimum())          # "Không giới hạn dưới"
+        return QDialog.DialogCode.Accepted
+    monkeypatch.setattr(QDialog, "exec", fake_exec)
+    win.pipe_table.selectRow(0)                      # dòng PatternMatch: không có gì để sửa, không mở hộp thoại
+    win.edit_gauge_dialog()
+    assert "Gauge" in win.statusBar().currentMessage()
+    win.pipe_table.selectRow(win.pipeline.names().index("g_rong_ranh"))
+    win.edit_gauge_dialog()
+    assert win.pipeline.step("g_rong_ranh").tool.tol_minus is None

@@ -12,7 +12,7 @@ Bộ tool xử lý ảnh xám kiểu Cognex VisionPro, tự viết bằng Python
 
 Các tool được nối bằng Pipeline/Job cấu hình JSON, sau này có GUI vẽ ROI.
 
-**Trạng thái:** Giai đoạn 1 đang làm. Có lớp nền `ROI` (gồm `RotatedRectROI`), `Tool`, `HistogramTool`, `CaliperTool` (dò nhiều cạnh subpixel, đo bề rộng cặp cạnh, quét theo hướng bất kỳ), `LineFinderTool` và `CircleFinderTool` (N caliper + fit TLS / tròn hình học, RANSAC loại ngoại lai), `AnnulusROI`, `BlobTool` (ngưỡng Otsu/cố định, gán nhãn 4/8 lân cận, đo diện tích/trọng tâm/góc cứng hoặc mềm subpixel, lọc), `PatternMatchTool` (NCC bất biến độ sáng, đỉnh subpixel, nhiều kết quả, tìm cả góc xoay −180..180° với pyramid thô → tinh), viewer PySide6 (vẽ ROI chữ nhật/xoay/vành khuyên bằng chuột, train mẫu, chạy Tool, xem overlay, histogram + ngưỡng), bộ ảnh mẫu tổng hợp, ảnh thật công khai để kiểm chứng, công cụ kiểm tra môi trường `python -m vision_toolkit`, chuẩn hóa Tool + ROI (buổi 10), **Pipeline + Fixture** (buổi 11: ROI tự đi theo vật, fixture thô → tinh, lỗi định vị thì bỏ qua bước phụ thuộc) và 319 test.
+**Trạng thái:** Giai đoạn 4 (Pipeline + Fixture + Gauge). Có lớp nền `ROI` (gồm `RotatedRectROI`), `Tool`, `HistogramTool`, `CaliperTool` (dò nhiều cạnh subpixel, đo bề rộng cặp cạnh, quét theo hướng bất kỳ), `LineFinderTool` và `CircleFinderTool` (N caliper + fit TLS / tròn hình học, RANSAC loại ngoại lai), `AnnulusROI`, `BlobTool` (ngưỡng Otsu/cố định, gán nhãn 4/8 lân cận, đo diện tích/trọng tâm/góc cứng hoặc mềm subpixel, lọc), `PatternMatchTool` (NCC bất biến độ sáng, đỉnh subpixel, nhiều kết quả, tìm cả góc xoay −180..180° với pyramid thô → tinh), viewer PySide6 (vẽ ROI chữ nhật/xoay/vành khuyên bằng chuột, train mẫu, chạy Tool, xem overlay, histogram + ngưỡng), bộ ảnh mẫu tổng hợp, ảnh thật công khai để kiểm chứng, công cụ kiểm tra môi trường `python -m vision_toolkit`, chuẩn hóa Tool + ROI (buổi 10), **Pipeline + Fixture** (buổi 11: ROI tự đi theo vật, fixture thô → tinh, lỗi định vị thì bỏ qua bước phụ thuộc), **Gauge** (buổi 12: đo khoảng cách / góc giữa các bước, so dung sai) và 355 test.
 
 ## Cài đặt (Windows, PowerShell)
 
@@ -38,6 +38,8 @@ python -m vision_toolkit.gui.viewer samples\images\bar_slanted.png   # mở view
 python samples\generate_plate.py     # buổi 11: ảnh tấm chi tiết (train + 6 lệch + 3 lỗi) + job Pipeline mẫu
 python scripts\validate_fixture.py   # buổi 11: Fixture trên 24 tư thế ngẫu nhiên, mẫu F vs 2 lỗ, có/không Fixture
 python -m vision_toolkit.gui.viewer vision_toolkit\jobs\buoi11_tam_chi_tiet.json   # mở viewer với Pipeline mẫu
+python -m vision_toolkit.gui.viewer vision_toolkit\jobs\buoi12_do_luong.json   # buổi 12: Pipeline có Gauge (dung sai)
+python scripts\validate_gauge.py     # buổi 12: độ lặp và độ tuyến tính của phép đo so với dung sai (~1 phút)
 python -m vision_toolkit               # "bác sĩ": Python/venv nào, nạp code từ đâu, thư viện, git, module bị che khuất
 ```
 
@@ -55,6 +57,8 @@ Git và cách Python tìm module (venv, `pip install -e`, `sys.path`, `python -m
 - **Pipeline**: chuỗi bước chạy tuần tự, bước sau dùng kết quả bước trước (`core/pipeline.py`, buổi 11).
 - **Fixture**: hệ tọa độ bám theo vật, `T = pose_now @ pose_train⁻¹`, ROI chạy = `roi_train.transformed(T)`
   (`core/fixture.py`). Chi tiết + kết quả kiểm chứng: [docs/buoi11_pipeline_fixture.md](docs/buoi11_pipeline_fixture.md).
+- **Gauge**: đo từ kết quả các bước trước (số có sẵn, điểm–điểm, điểm–đường, góc) rồi so dung sai. Không có số đo thì không
+  bao giờ ĐẠT. Chi tiết + độ chính xác: [docs/buoi12_gauge.md](docs/buoi12_gauge.md).
 
 Ví dụ:
 
@@ -125,6 +129,7 @@ python -m vision_toolkit.gui.viewer samples\images\bar_slanted.png
 | Chạy | F5 / nút Run. Mặc định tự chạy lại mỗi khi sửa ROI hoặc tham số |
 | Lưu / mở Tool + ROI | File → Lưu Tool + ROI… (Ctrl+S) / Mở Tool + ROI… (Ctrl+Shift+O): file JSON trong `vision_toolkit/jobs/` (có 3 file mẫu `vidu_*.json`) |
 | Pipeline (buổi 11) | Pipeline → Mở Pipeline… (Ctrl+Shift+P), chạy F6. Khung trái: từng bước + OK / KHÔNG ĐẠT / LỖI / BỎ QUA; bấm một dòng để xem chi tiết. ROI đã dời vẽ xanh lơ, trục Fixture đỏ (x) / lục (y) |
+| Sửa dung sai (buổi 12) | bấm đúp dòng Gauge trong bảng Pipeline, hoặc nút Dung sai…; Pipeline chạy lại ngay. Muốn giữ: Pipeline → Lưu Pipeline… |
 | Duyệt cả thư mục ảnh | PgDown / PgUp: ảnh kế tiếp / trước cùng thư mục; Pipeline (hoặc Tool) tự chạy lại |
 
 Kết quả: cạnh tối→sáng xanh lá, sáng→tối đỏ, bề rộng vàng, khung ROI Tool đã dùng màu cam.

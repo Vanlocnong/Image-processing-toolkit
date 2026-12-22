@@ -1,6 +1,6 @@
 """Pipeline — chạy tuần tự nhiều bước, bước sau dùng kết quả bước trước (buổi 11, Giai đoạn 4).
 
-Hai loại bước:
+Ba loại bước:
 
     ToolStep(name, tool, roi, fixture=None)
         chạy tool trên ảnh. Nếu có `fixture` (tên một FixtureStep phía trên): ROI vẽ trên ảnh train được
@@ -9,6 +9,8 @@ Hai loại bước:
         không xử lý ảnh: đọc kết quả của 1 hoặc 2 ToolStep phía trên để ra pose_now, rồi T = pose_now @ pose_train⁻¹.
           1 nguồn  : pose của tool đó (PatternMatch: vị trí + góc; CircleFinder/Blob: chỉ vị trí)
           2 nguồn  : gốc = điểm 1, trục x hướng về điểm 2 (vị trí + góc từ hai điểm xa nhau)
+    GaugeStep(name, tool, sources, field=None)          (buổi 12)
+        không xử lý ảnh: đo từ kết quả 1 hoặc 2 bước phía trên (kể cả Fixture) rồi so dung sai ⇒ passed.
 
 Ví dụ (giống job VisionPro: PMAlign → Fixture → Caliper/Blob):
 
@@ -19,6 +21,7 @@ Ví dụ (giống job VisionPro: PMAlign → Fixture → Caliper/Blob):
     p.add_tool("lo_phai", CircleFinderTool(...), AnnulusROI(...), fixture="fx_mau")
     p.add_fixture("fx_2lo", "lo_trai", "lo_phai")                          # Fixture tinh từ 2 lỗ
     p.add_tool("be_rong", CaliperTool(mode="pair"), RotatedRectROI(...), fixture="fx_2lo")
+    p.add_gauge("g_rong", GaugeTool(nominal=24, tol_minus=0.1, tol_plus=0.1), "be_rong", field="width")
     p.train(anh_train)          # đo pose_train của mọi FixtureStep (một lần)
     kq = p.run(anh_moi)         # mỗi ảnh mới
     kq["be_rong"]["width"]      # ToolResult của bước "be_rong"
@@ -36,7 +39,7 @@ import numpy as np
 
 from .fixture import Fixture, FixtureError, offset_from_train, pose_from_points, pose_from_result
 from .roi import ROI, AnnulusROI, CircleROI, PolygonROI, RectROI, RotatedRectROI
-from .tool import Graphic, Tool, ToolResult
+from .tool import Graphic, ResultTool, Tool, ToolResult
 from .transform import Transform2D
 
 COLOR_ROI = (0, 200, 255)          # ROI đã dời theo fixture (xanh lơ)
@@ -44,7 +47,7 @@ COLOR_AXIS_X = (255, 80, 80)       # trục x của fixture (đỏ)
 COLOR_AXIS_Y = (80, 220, 80)       # trục y của fixture (lục)
 
 FORMAT = "vision_toolkit.pipeline"
-VERSION = 1
+VERSION = 2                        # 2 (buổi 12): thêm bước "gauge". File không có gauge vẫn ghi version 1.
 
 
 @dataclass
@@ -64,6 +67,14 @@ class FixtureStep:
 
 
 @dataclass
+class GaugeStep:
+    name: str
+    tool: ResultTool                  # GaugeTool (tools/gauge.py); core không import tools, chỉ biết giao diện này
+    sources: tuple[str, ...]          # tên bước phía trên (ToolStep hoặc FixtureStep)
+    field: str | None = None          # mode "value": tên kết quả cần lấy, vd. "width"
+
+
+@dataclass
 class StepResult:
     """Kết quả một bước. `result` luôn là ToolResult (bước Fixture cũng vậy) để bảng kết quả xử lý chung một kiểu.
 
@@ -72,7 +83,7 @@ class StepResult:
     skipped    True = không chạy vì fixture phía trên lỗi
     """
     name: str
-    kind: str                         # "tool" | "fixture"
+    kind: str                         # "tool" | "fixture" | "gauge"
     result: ToolResult
     roi: ROI | None = None
     transform: Transform2D | None = None
@@ -104,7 +115,7 @@ class PipelineResult:
 
     @property
     def passed(self) -> bool:
-        """Đạt: mọi bước chạy được VÀ không bước nào báo passed=False. (Dung sai đo lường: Gauge, buổi sau.)"""
+        """Đạt: mọi bước chạy được VÀ không bước nào báo passed=False."""
         return self.success and all(s.result.passed is not False for s in self.steps.values())
 
     def graphics(self, rois: bool = True) -> list[Graphic]:
@@ -113,7 +124,7 @@ class PipelineResult:
         for s in self.steps.values():
             if rois and s.roi is not None:
                 out += roi_graphics(s.roi, COLOR_ROI, s.name)
-            if s.success or s.kind == "tool":
+            if s.success or s.kind != "fixture":
                 out += s.result.graphics
         return out
 
@@ -127,7 +138,7 @@ class PipelineResult:
 class Pipeline:
     def __init__(self, name: str = "pipeline", steps: list | None = None):
         self.name = name
-        self.steps: list[ToolStep | FixtureStep] = []
+        self.steps: list[ToolStep | FixtureStep | GaugeStep] = []
         for s in steps or []:
             self._add(s)
 
@@ -138,11 +149,16 @@ class Pipeline:
     def add_fixture(self, name: str, *sources: str, train_pose: Transform2D | None = None) -> "Pipeline":
         return self._add(FixtureStep(name, tuple(sources), Fixture(train_pose)))
 
+    def add_gauge(self, name: str, tool: ResultTool, *sources: str, field: str | None = None) -> "Pipeline":
+        return self._add(GaugeStep(name, tool, tuple(sources), field))
+
     def _add(self, step) -> "Pipeline":
         """Kiểm tra ngay lúc thêm (không đợi lúc chạy): tên trùng, tham chiếu tới bước chưa có / sai loại, sai loại ROI."""
         if not step.name or step.name in self.names():
             raise ValueError(f"Tên bước {step.name!r} rỗng hoặc trùng")
         if isinstance(step, ToolStep):
+            if isinstance(step.tool, ResultTool):
+                raise ValueError(f"{step.name}: {step.tool.name} đo từ kết quả bước khác, thêm bằng add_gauge")
             step.tool.check_roi(step.roi)
             if step.fixture is not None and not isinstance(self._get(step.fixture), FixtureStep):
                 raise ValueError(f"{step.name}: {step.fixture!r} không phải bước Fixture")
@@ -154,8 +170,18 @@ class Pipeline:
             for src in step.sources:
                 if not isinstance(self._get(src), ToolStep):
                     raise ValueError(f"{step.name}: nguồn {src!r} không phải một bước Tool")
+        elif isinstance(step, GaugeStep):
+            if not isinstance(step.tool, ResultTool):
+                raise TypeError(f"{step.name}: add_gauge cần GaugeTool, nhận {type(step.tool).__name__}")
+            try:
+                step.tool.check_sources(len(step.sources), step.field)
+            except ValueError as exc:
+                raise ValueError(f"{step.name}: {exc}") from None
+            for src in step.sources:
+                if isinstance(self._get(src), GaugeStep):
+                    raise ValueError(f"{step.name}: nguồn {src!r} là Gauge, cần bước Tool hoặc Fixture")
         else:
-            raise TypeError(f"Bước phải là ToolStep hoặc FixtureStep, nhận {type(step).__name__}")
+            raise TypeError(f"Bước phải là ToolStep, FixtureStep hoặc GaugeStep, nhận {type(step).__name__}")
         self.steps.append(step)
         return self
 
@@ -207,8 +233,10 @@ class Pipeline:
         for step in self.steps:
             if isinstance(step, ToolStep):
                 done[step.name] = self._run_tool(step, image, done)
-            else:
+            elif isinstance(step, FixtureStep):
                 done[step.name] = self._run_fixture(step, done, training)
+            else:
+                done[step.name] = self._run_gauge(step, done)
         return PipelineResult(done, (time.perf_counter() - t0) * 1000)
 
     @staticmethod
@@ -252,6 +280,17 @@ class Pipeline:
         r.elapsed_ms = (time.perf_counter() - t0) * 1000
         return StepResult(step.name, "fixture", r, None, T)
 
+    @staticmethod
+    def _run_gauge(step: GaugeStep, done: dict[str, StepResult]) -> StepResult:
+        """Nguồn nào không có kết quả ⇒ BỎ QUA. Nguồn KHÔNG ĐẠT (passed=False) vẫn đo được nên vẫn gauge."""
+        for n in step.sources:
+            if not done[n].success:
+                why = "bị bỏ qua" if done[n].skipped else f"lỗi: {done[n].result.message}"
+                r = ToolResult(step.tool.name, success=False, message=f"Bỏ qua: nguồn {n!r} {why}")
+                return StepResult(step.name, "gauge", r, skipped=True)
+        r = step.tool.run_results([done[n].result for n in step.sources], step.field)
+        return StepResult(step.name, "gauge", r)
+
     # --- lưu / nạp -------------------------------------------------------------------------------
     def to_dict(self) -> dict:
         steps = []
@@ -259,11 +298,15 @@ class Pipeline:
             if isinstance(s, ToolStep):
                 steps.append({"type": "tool", "name": s.name, "tool": s.tool.to_dict(),
                               "roi": s.roi.to_dict() if s.roi else None, "fixture": s.fixture})
+            elif isinstance(s, GaugeStep):
+                steps.append({"type": "gauge", "name": s.name, "tool": s.tool.to_dict(),
+                              "sources": list(s.sources), "field": s.field})
             else:
                 tp = s.fixture.train_pose
                 steps.append({"type": "fixture", "name": s.name, "sources": list(s.sources),
                               "train_pose": {k: float(v) for k, v in tp.to_dict().items()} if tp else None})
-        return {"format": FORMAT, "version": VERSION, "name": self.name, "steps": steps}
+        version = 2 if any(isinstance(s, GaugeStep) for s in self.steps) else 1
+        return {"format": FORMAT, "version": version, "name": self.name, "steps": steps}
 
     @staticmethod
     def from_dict(d: dict) -> "Pipeline":
@@ -281,8 +324,10 @@ class Pipeline:
                 elif kind == "fixture":
                     tp = Transform2D(**s["train_pose"]) if s.get("train_pose") else None
                     p.add_fixture(s["name"], *s["sources"], train_pose=tp)
+                elif kind == "gauge":
+                    p.add_gauge(s["name"], Tool.from_dict(s["tool"]), *s["sources"], field=s.get("field"))
                 else:
-                    raise ValueError(f"loại bước {kind!r} không hợp lệ (cần 'tool' hoặc 'fixture')")
+                    raise ValueError(f"loại bước {kind!r} không hợp lệ (cần 'tool', 'fixture' hoặc 'gauge')")
             except (KeyError, TypeError, ValueError) as exc:
                 raise ValueError(f"Bước {i + 1} ({s.get('name', '?')}): {exc}") from None
         return p

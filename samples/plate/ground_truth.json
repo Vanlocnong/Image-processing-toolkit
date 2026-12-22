@@ -123,6 +123,27 @@
       ],
       "description": "LỖI: rãnh rộng 27 px thay vì 24",
       "slot_width": 27.0
+    },
+    "loi_lo_khoan_lech": {
+      "pose": [
+        315.2,
+        244.7,
+        -8.0
+      ],
+      "description": "LỖI: lỗ phải khoan lệch 1 px ra xa cạnh trên (khoảng cách 2 lỗ gần như không đổi)",
+      "hole_shift": [
+        0.0,
+        1.0
+      ]
+    },
+    "loi_lo_nho": {
+      "pose": [
+        327.4,
+        236.1,
+        14.0
+      ],
+      "description": "LỖI: lỗ phải r = 21.5 thay vì 22",
+      "hole_r": 21.5
     }
   }
 }
