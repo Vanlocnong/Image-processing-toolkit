@@ -122,6 +122,21 @@ def subpixel_gauss(g_minus: float, g0: float, g_plus: float) -> float:
     return subpixel_parabola(math.log(a), math.log(b), math.log(c))
 
 
+def edge_sigma(g_minus: float, g0: float, g_plus: float) -> float | None:
+    """Độ rộng σ (px) của đỉnh gradient, đọc từ độ cong của ln|g| tại đỉnh. None nếu không lấy ln được.
+
+    Hình chuông A·exp(−(x − c)²/2s²) có sai phân bậc hai của ln đúng bằng −1/s², với mọi c và A. Đây là độ nhòe TỔNG:
+    ống kính + pixel + nội suy + lọc σ của tool + sai phân trung tâm. CircleFinder trừ hai phần cuối (đã biết) để ra
+    độ mờ của ảnh (buổi 16).
+    """
+    s = 1.0 if g0 > 0 else -1.0
+    a, b, c = s * g_minus, s * g0, s * g_plus
+    if min(a, b, c) <= 0:
+        return None
+    curv = math.log(a) - 2 * math.log(b) + math.log(c)
+    return math.sqrt(-1 / curv) if curv < 0 else None
+
+
 PEAK_FITS = {"gauss": subpixel_gauss, "parabola": subpixel_parabola}
 
 
@@ -161,7 +176,7 @@ class CaliperTool(Tool):
     max_edges           mode="edges": chỉ giữ N cạnh tương phản cao nhất. mode="pair" không dùng.
     expected_width      mode="pair": ưu tiên cặp có bề rộng gần giá trị này (px).
 
-    Kết quả: values["edges"] = [{pos, polarity, contrast, x, y}] theo hướng quét (mode="pair": đúng 2 cạnh
+    Kết quả: values["edges"] = [{pos, polarity, contrast, sigma, x, y}] theo hướng quét (mode="pair": đúng 2 cạnh
     của cặp được chọn), values["width"] (None nếu không có cặp), values["profile"], values["gradient"],
     values["origin"] (pos của profile[0]). Không thấy cạnh thì success vẫn True, edges = [].
     """
@@ -202,6 +217,7 @@ class CaliperTool(Tool):
             "pos": origin + i + fit(g[i - 1], g[i], g[i + 1]),
             "polarity": DARK_TO_LIGHT if g[i] > 0 else LIGHT_TO_DARK,
             "contrast": edge_contrast(g, i),
+            "sigma": edge_sigma(g[i - 1], g[i], g[i + 1]),
         } for i in find_peaks(g, wanted, self.contrast_threshold)]
 
         width = None

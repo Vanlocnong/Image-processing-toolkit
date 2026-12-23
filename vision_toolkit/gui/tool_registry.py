@@ -138,7 +138,9 @@ def _circlefinder_summary(r: ToolResult) -> str:
     v = r.values
     if "r" not in v:
         return ""
-    return (f"tâm ({v['cx']:.3f}, {v['cy']:.3f})   ·   r = {v['r']:.3f} px   ·   rms = {v['rms']:.3f} px   ·   "
+    d = v["r"] - v["r_raw"]
+    bu = f" (đã bù {d:+.3f})" if d else ""
+    return (f"tâm ({v['cx']:.3f}, {v['cy']:.3f})   ·   r = {v['r']:.3f} px{bu}   ·   rms = {v['rms']:.3f} px   ·   "
             f"dùng {v['n_used']}/{v['n_found']} điểm, phủ cung {v['arc_deg']:.0f}°")
 
 

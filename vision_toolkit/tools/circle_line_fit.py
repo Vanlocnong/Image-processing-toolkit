@@ -248,6 +248,39 @@ def ransac(points, fit_fn: Callable, sample_size: int, residual_fn: Callable, in
     return model, mask
 
 
+def arc_shift(r: float, width: int) -> float:
+    """Cung tròn làm caliper đo hụt bao nhiêu (px, ≥ 0) khi lấy trung bình `width` hàng song song với tia.
+
+    Hàng cách tia t px gặp vòng tròn ở √(r² − t²) < r, nên trung bình các hàng lùi vào phía tâm ≈ mean(t²)/2r.
+    """
+    t = np.arange(width) - (width - 1) / 2
+    return float(r - np.mean(np.sqrt(np.maximum(r * r - t * t, 0))))
+
+
+def blur_variance(sigma: float, filter_sigma: float, r: float, width: int) -> float:
+    """σ² do ẢNH mờ (ống kính + pixel + nội suy), tách từ độ rộng đỉnh gradient đo được.
+
+    Phương sai cộng được với nhau, nên trừ đi ba phần do chính tool gây ra: lọc Gauss, sai phân trung tâm
+    (g[i] = (p[i+1] − p[i−1])/2 tương đương lấy trung bình trên 2 px: 2²/12 = 1/3), và các hàng lệch nhau trên cung.
+    """
+    t = np.arange(width) - (width - 1) / 2
+    rows = float(np.var(t * t)) / (4 * r * r)
+    return max(sigma ** 2 - filter_sigma ** 2 - 1 / 3 - rows, 0.0)
+
+
+def compensate_radius(r_raw: float, width: int, var_blur: float = 0.0) -> tuple[float, float, float]:
+    """Bán kính đã bù: (r, phần bù cung cong, phần bù độ mờ).
+
+    Làm mờ 2D một đĩa thì chỗ dốc nhất lùi vào tâm ≈ σ²/2r: phía ngoài cung cong "loãng" hơn phía trong. Đĩa sáng hay
+    lỗ tối đều lùi vào như nhau. Hai phần bù phụ thuộc r thật (chưa biết) nên lặp vài lần, hội tụ rất nhanh vì ≪ r.
+    """
+    r = r_raw
+    for _ in range(10):
+        arc, blur = arc_shift(r, width), var_blur / (2 * r)
+        r = r_raw + arc + blur
+    return r, arc, blur
+
+
 def _arc_coverage_deg(angles_deg: np.ndarray) -> float:
     """Độ dài cung mà các điểm phủ được = 360° − khe trống lớn nhất giữa hai điểm kề nhau."""
     if len(angles_deg) < 2:
@@ -263,6 +296,7 @@ def _arc_coverage_deg(angles_deg: np.ndarray) -> float:
 
 EDGE_PICKS = ("strongest", "first")
 OUTLIER_MODES = ("ransac", "none")
+R_COMPS = ("arc_blur", "arc", "none")
 
 COLOR_ROI = (242, 169, 59)
 COLOR_CALIPER = (130, 130, 130)
@@ -320,7 +354,7 @@ class _FinderBase(Tool):
             # "first" = cạnh đầu tiên theo chiều quét (pos nhỏ nhất); "strongest" = tương phản lớn nhất
             e = edges[0] if self.edge_pick == "first" else max(edges, key=lambda e: e["contrast"])
             found.append({"x": e["x"], "y": e["y"], "pos": e["pos"], "contrast": e["contrast"],
-                          "polarity": e["polarity"]})
+                          "polarity": e["polarity"], "sigma": e["sigma"]})
         return found
 
     def _fit(self, found, fit_fn, sample_size, residual_fn, refit_fn):
@@ -453,16 +487,26 @@ class CircleFinderTool(_FinderBase):
 
     Tham số như LineFinderTool, thêm scan. min_points mặc định 5 (fit tròn cần ≥ 3, thêm dư để RANSAC có nghĩa).
 
-    values: cx, cy, r, rms, max_residual, n_used, n_found, n_calipers,
+    r_comp: bù phần bán kính bị đo hụt do cạnh cong (buổi 16).
+        "arc_blur"  bù cả cung cong lẫn độ mờ của ảnh; độ mờ tự đo từ độ rộng cạnh, không cần hiệu chuẩn
+        "arc"       chỉ bù cung cong (thuần hình học)
+        "none"      không bù, đúng cách đo trước buổi 16
+    Mọi điểm lùi vào tâm như nhau nên tâm (cx, cy) không cần bù. residual tính với vòng CHƯA bù (r_raw).
+
+    values: r_raw (trước khi bù), comp_arc, comp_blur (r = r_raw + comp_arc + comp_blur), blur_sigma (độ mờ đo được, px),
+            cx, cy, r, rms, max_residual, n_used, n_found, n_calipers,
             arc_deg (độ dài cung mà các điểm dùng được phủ: cung ngắn ⇒ r kém tin cậy),
             points = [{x, y, residual, inlier, ...} | None] theo thứ tự caliper.
     """
     name = "CircleFinder"
     ROI_TYPES = (AnnulusROI,)
     ROI_REQUIRED = True
+    OLD_FILE_PARAMS = {**_FinderBase.OLD_FILE_PARAMS, "r_comp": "none"}      # file cũ: bán kính ra đúng số cũ
     PARAMS = _finder_params(24, 3, 5, scan=(
         Param("scan", "choice", "outward", label="Chiều quét", choices=("outward", "inward"),
-              tooltip="outward: từ vòng trong ra vòng ngoài · inward: ngược lại"),))
+              tooltip="outward: từ vòng trong ra vòng ngoài · inward: ngược lại"),
+        Param("r_comp", "choice", "arc_blur", label="Bù bán kính", choices=R_COMPS,
+              tooltip="arc_blur: bù cung cong và độ mờ của ảnh · arc: chỉ bù cung cong · none: không bù (cách cũ)"),))
 
     def caliper_angles(self, roi: AnnulusROI) -> np.ndarray:
         """Góc θk (độ) của từng caliper: giữa N cung con bằng nhau của [start, start + span]."""
@@ -478,6 +522,17 @@ class CircleFinderTool(_FinderBase):
             ang = t if self.scan == "outward" else t + 180.0
             out.append(RotatedRectROI(float(cx), float(cy), length, self.caliper_width, float(ang)))
         return out
+
+    def _compensate(self, r_raw: float, points: list[dict | None]) -> dict:
+        """Các số liên quan tới bán kính. Độ mờ lấy trung vị trên các điểm inlier nên vài cạnh lạ không kéo lệch."""
+        width = max(int(round(self.caliper_width)), 1)          # số hàng thật sự lấy mẫu (RotatedRectROI.sample_grid)
+        sigmas = [p["sigma"] for p in points if p and p["inlier"] and p["sigma"] is not None]
+        var = blur_variance(float(np.median(sigmas)), self.filter_sigma, r_raw, width) if sigmas else None
+        blur_sigma = None if var is None else float(np.sqrt(var))
+        if self.r_comp == "none":
+            return {"r": r_raw, "r_raw": r_raw, "comp_arc": 0.0, "comp_blur": 0.0, "blur_sigma": blur_sigma}
+        r, arc, blur = compensate_radius(r_raw, width, (var or 0.0) if self.r_comp == "arc_blur" else 0.0)
+        return {"r": r, "r_raw": r_raw, "comp_arc": arc, "comp_blur": blur, "blur_sigma": blur_sigma}
 
     def _process(self, image, roi: ROI | None) -> ToolResult:
         subs = self.caliper_rois(roi)
@@ -498,17 +553,19 @@ class CircleFinderTool(_FinderBase):
         used = pts[mask]
         angles = np.degrees(np.arctan2(used[:, 1] - model.cy, used[:, 0] - model.cx))
         values.update({
-            "cx": model.cx, "cy": model.cy, "r": model.r,
+            "cx": model.cx, "cy": model.cy,
             "rms": model.rms,
             "max_residual": float(np.abs(res_all[mask]).max()),
             "n_used": int(mask.sum()),
             "arc_deg": _arc_coverage_deg(angles),
             "points": self._points_table(found, res_all, mask),
         })
+        values.update(self._compensate(model.r, values["points"]))
+        r = values["r"]
         t = np.linspace(0, 2 * np.pi, 181)
-        graphics.append(Graphic("polygon", [(model.cx + model.r * np.cos(a), model.cy + model.r * np.sin(a))
-                                            for a in t[:-1]], COLOR_FIT,
-                                label=f"r = {model.r:.3f} px\ntâm ({model.cx:.3f}, {model.cy:.3f})"))
+        graphics.append(Graphic("polygon", [(model.cx + r * np.cos(a), model.cy + r * np.sin(a)) for a in t[:-1]],
+                                COLOR_FIT, label=f"r = {r:.3f} px\ntâm ({model.cx:.3f}, {model.cy:.3f})"
+                                + (f"\nđã bù {r - model.r:+.3f} px" if self.r_comp != "none" else "")))
         graphics.append(Graphic("cross", [(model.cx, model.cy)], COLOR_FIT))
         graphics += self._point_graphics(values["points"])
         message = "" if values["n_used"] == values["n_found"] else \
@@ -535,6 +592,7 @@ def _as_rotated(roi: ROI | None, image: np.ndarray) -> RotatedRectROI:
 
 __all__ = [
     "LineFit", "CircleFit", "normalize_line_angle", "line_angle_diff", "line_residuals", "circle_residuals",
+    "arc_shift", "blur_variance", "compensate_radius",
     "fit_line_tls", "fit_circle_kasa", "fit_circle_geometric", "fit_circle", "ransac",
     "LineFinderTool", "CircleFinderTool",
 ]

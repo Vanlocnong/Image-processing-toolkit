@@ -47,6 +47,7 @@
         "params": {
           "n_calipers": 24,
           "scan": "outward",
+          "r_comp": "arc_blur",
           "caliper_width": 5.0,
           "polarity": "dark_to_light",
           "edge_pick": "strongest",
@@ -79,6 +80,7 @@
         "params": {
           "n_calipers": 24,
           "scan": "outward",
+          "r_comp": "arc_blur",
           "caliper_width": 5.0,
           "polarity": "dark_to_light",
           "edge_pick": "strongest",

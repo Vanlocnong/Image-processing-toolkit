@@ -207,7 +207,7 @@ def hole(task):
     dx, dy = plate_to_image((0, 0, 0), *PLATE["holes"][0])
     img = make_plate((x - dx, y - dy, 0), width=120, height=120, seed=seed)
     r = PLATE["hole_r"]
-    res = CircleFinderTool(polarity=DARK_TO_LIGHT, inlier_tol=1.0, subpixel=fit).run(img, AnnulusROI(x, y, r - 10, r + 12))
+    res = CircleFinderTool(polarity=DARK_TO_LIGHT, inlier_tol=1.0, subpixel=fit, r_comp="none").run(img, AnnulusROI(x, y, r - 10, r + 12))
     return res["cx"] - x, res["cy"] - y, res["r"] - r
 
 
@@ -220,7 +220,8 @@ def radius_bias(r: float, width: int, fit: str) -> float:
         x, y = 60 + 0.13 * k, 60 - 0.21 * k
         img = make_blobs([{"kind": "disc", "cx": x, "cy": y, "r": r}], width=120, height=120, noise=0,
                          dark_on_light=True, dtype=np.uint16)
-        t = CircleFinderTool(n_calipers=72, caliper_width=width, inlier_tol=1.0, contrast_threshold=2000, subpixel=fit)
+        t = CircleFinderTool(n_calipers=72, caliper_width=width, inlier_tol=1.0, contrast_threshold=2000, subpixel=fit,
+                             r_comp="none")
         e.append(t.run(img, AnnulusROI(x, y, r - 10, r + 12))["r"] - r)
     return float(np.mean(e))
 

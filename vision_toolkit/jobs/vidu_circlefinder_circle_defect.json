@@ -6,6 +6,7 @@
     "params": {
       "n_calipers": 24,
       "scan": "outward",
+      "r_comp": "arc_blur",
       "caliper_width": 5.0,
       "polarity": "any",
       "edge_pick": "strongest",

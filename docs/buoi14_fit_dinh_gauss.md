@@ -114,6 +114,8 @@ Còn −0.073 px ở r = 22. Buổi này tìm ra nguyên nhân (**chưa sửa**)
    lệch −mean(t²)/2r.
 2. **Độ mờ**: làm mờ một cạnh cong kéo chỗ dốc nhất về phía tâm, khoảng −σ²/2r.
 
+> **Đã sửa ở buổi 16**, cả hai phần: xem [buoi16_bu_ban_kinh.md](buoi16_bu_ban_kinh.md).
+
 Sửa phần 1 dễ và chắc: biết r thì cộng bù được, hoặc giảm bề dày caliper (đổi lại nhiễu hơn). Phần 2 cần biết độ mờ của ống kính, nên hợp với
 bước Calibration hơn. Đề xuất làm phần 1 ở một buổi sau, tách riêng để thấy rõ tác dụng của từng thay đổi.
 
