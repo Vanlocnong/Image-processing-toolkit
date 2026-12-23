@@ -163,15 +163,23 @@ class GaugeTool(ResultTool):
         color = COLOR_OK if ok else COLOR_NG
         graphics = []
         text = _with_unit(x, unit)
+        note = "" if ok else f"KHÔNG ĐẠT · {limits_text(lo, hi)}"
         if self.mode == "value":
             if not ok and line:                    # ĐẠT thì không vẽ: tool nguồn đã ghi số đó trên ảnh rồi
-                graphics = [Graphic("cross", line, color, label=text)]
+                graphics = [Graphic("cross", line, color, label=text, note=note, ok=ok)]
         else:
             at = line[0] if self.mode == "angle" else tuple((c0 + c1) / 2 for c0, c1 in zip(*line))
-            graphics = [Graphic("polyline", line, color), Graphic("cross", [at], color, label=text)]
+            graphics = [Graphic("polyline", line, color), Graphic("cross", [at], color, label=text, note=note, ok=ok)]
         return ToolResult(self.name, passed=ok, message=msg, graphics=graphics, values={
             "measured": x, "unit": unit, "nominal": self.nominal, "lower": lo, "upper": hi,
             "deviation": dev, "usage": usage})
+
+
+def limits_text(lo: float | None, hi: float | None) -> str:
+    """Giới hạn viết gọn để đặt cạnh số đo trên ảnh."""
+    if lo is None:
+        return f"tối đa {hi:.3f}"
+    return f"tối thiểu {lo:.3f}" if hi is None else f"giới hạn {lo:.3f} … {hi:.3f}"
 
 
 def _along(p, angle_deg: float, length: float) -> tuple[float, float]:
@@ -180,6 +188,7 @@ def _along(p, angle_deg: float, length: float) -> tuple[float, float]:
 
 
 def _with_unit(x: float, unit: str) -> str:
+    x = 0.0 if abs(x) < 0.0005 else x              # tránh hiện "-0.000"
     return f"{x:.3f}{unit}" if unit in ("", "°") else f"{x:.3f} {unit}"
 
 

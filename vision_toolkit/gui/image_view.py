@@ -17,10 +17,11 @@ import math
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen, QPixmap, QPolygonF
+from PySide6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QGraphicsPixmapItem, QGraphicsScene, QGraphicsView
 
 from ..core.tool import Graphic
+from . import label_layout
 from . import roi_edit as re_
 from .qt_image import gray_to_qimage, to_display_u8
 
@@ -29,6 +30,16 @@ HIT_PX = 8             # bán kính bắt chuột quanh tay nắm, px màn hình
 ROTATE_PX = 28         # tay nắm xoay cách cạnh +u bao nhiêu px màn hình
 GRID_MIN_ZOOM = 8.0    # từ mức zoom này trở lên vẽ lưới pixel
 ROI_COLOR = QColor(0, 170, 255)
+
+# Nhãn trên ảnh: chữ trắng trên nền tối nên đọc được cả trên vùng sáng lẫn vùng tối của ảnh xám.
+# Segoe UI có sẵn trên Windows, chữ số rộng bằng nhau nên các số thẳng cột; các tên sau là phương án dự phòng.
+LABEL_FONTS = ["Segoe UI", "Noto Sans", "DejaVu Sans"]
+LABEL_PT = 10
+NOTE_Y = 8
+LABEL_MODES = {"gon": "Gọn (tên bước + số chính)", "day_du": "Đầy đủ (mọi chi tiết)", "tat": "Tắt"}
+COLOR_LABEL_PLAIN = QColor(150, 175, 200)   # chưa so dung sai
+COLOR_LABEL_OK = QColor(70, 200, 110)
+COLOR_LABEL_NG = QColor(255, 90, 80)
 
 
 class ImageView(QGraphicsView):
@@ -56,6 +67,12 @@ class ImageView(QGraphicsView):
         self.roi: re_.RoiShape | None = None
         self.roi_kind = re_.RECT
         self.graphics: list[Graphic] = []
+        self.label_mode = "gon"
+        self.notice = ""               # dòng cảnh báo ở góc trên trái, vd. bước lỗi không có chỗ nào trên ảnh để ghi
+        self.focus_step = ""           # bước đang chọn trong bảng Pipeline: nhãn hiện đầy đủ, viền trắng
+        self.placed_labels: list = []  # [(chữ, QRectF)] của lần vẽ gần nhất, px màn hình
+        self.hidden_labels = 0         # số nhãn không còn chỗ đặt ở mức zoom hiện tại
+        self._label_memory: dict = {}  # vị trí đã chọn lần trước, để nhãn không nhảy khi kéo ảnh
         self.scan_axis: str | None = None   # "x"/"y": vẽ mũi tên chiều quét của Tool; None = không vẽ
         self._drag = None              # (handle, roi lúc bấm, điểm bấm) hoặc ("create", None, điểm bấm)
         self._pan = None               # điểm bấm chuột giữa/phải (px màn hình)
@@ -67,7 +84,7 @@ class ImageView(QGraphicsView):
         self._pixmap_item.setPixmap(QPixmap.fromImage(gray_to_qimage(to_display_u8(image))))
         h, w = image.shape
         self.scene().setSceneRect(QRectF(-0.5, -0.5, w, h).adjusted(-w, -h, w, h))
-        self.graphics = []
+        self.graphics, self.notice = [], ""
         self.fit()
 
     def set_roi(self, roi: re_.RoiShape | None, emit: bool = True):
@@ -78,8 +95,21 @@ class ImageView(QGraphicsView):
         if emit:
             self.roi_committed.emit(roi)
 
-    def set_graphics(self, graphics: list[Graphic]):
+    def set_graphics(self, graphics: list[Graphic], notice: str = ""):
         self.graphics = list(graphics)
+        self.notice = notice
+        self._label_memory = {}
+        self.viewport().update()
+
+    def set_label_mode(self, mode: str):
+        if mode not in LABEL_MODES:
+            raise ValueError(f"Chế độ nhãn {mode!r} không có. Chọn: {list(LABEL_MODES)}")
+        self.label_mode = mode
+        self._label_memory = {}
+        self.viewport().update()
+
+    def set_focus_step(self, name: str):
+        self.focus_step = name
         self.viewport().update()
 
     # ------------------------------------------------------------------ zoom
@@ -190,6 +220,7 @@ class ImageView(QGraphicsView):
             self._draw_graphic(painter, g)
         if self.roi is not None:
             self._draw_handles(painter, self.roi)
+        self._draw_labels(painter)
 
     @staticmethod
     def _pen(color: QColor, width: float = 1.5, style=Qt.PenStyle.SolidLine) -> QPen:
@@ -227,20 +258,137 @@ class ImageView(QGraphicsView):
             for p in pts:
                 painter.drawLine(p - QPointF(r, r), p + QPointF(r, r))
                 painter.drawLine(p - QPointF(r, -r), p + QPointF(r, -r))
-        if g.label and pts:
-            self._draw_label(painter, pts[0], g.label, color)
 
-    def _draw_label(self, painter, at: QPointF, text: str, color: QColor):
-        """Chữ vẽ theo px màn hình (không phóng to theo ảnh)."""
-        screen = self.mapFromScene(at)
+    # --- nhãn chữ ---------------------------------------------------------------------------------
+
+    def _label_texts(self) -> list[tuple[Graphic, list[tuple[str, str]]]]:
+        """Chọn chữ cho từng nhãn: [(graphic, [(loại dòng, chữ)])], loại = "title" | "main" | "detail" | "note"."""
+        out, titled = [], set()
+        for g in self.graphics:
+            focus = bool(g.step) and g.step == self.focus_step
+            full = self.label_mode == "day_du" or focus
+            if not g.label or not g.points or (g.detail and not full):
+                continue
+            lines = []
+            if g.step and not g.detail and g.step not in titled:
+                titled.add(g.step)
+                lines.append(("title", g.step))
+            first, *rest = g.label.split("\n")
+            if first.strip():
+                lines.append(("main", first))
+            if full:
+                lines += [("detail", t) for t in rest if t.strip()]
+            lines += [("note", t) for t in g.note.split("\n") if t]
+            if lines:
+                out.append((g, lines))
+        return out
+
+    def _draw_labels(self, painter):
+        """Vẽ mọi nhãn sau cùng, theo px màn hình. label_layout chọn chỗ sao cho không nhãn nào đè nhãn nào."""
+        self.placed_labels, self.hidden_labels = [], 0
+        if self.label_mode == "tat" or not (self.graphics or self.notice):
+            return
+        to_screen = self.viewportTransform()
+        k, dx, dy = to_screen.m11(), to_screen.dx(), to_screen.dy()
+
+        def dense(g):
+            pts = np.asarray(g.points, float).reshape(-1, 2) * k + (dx, dy)
+            if g.kind in ("cross", "xmark"):
+                return pts
+            if g.kind == "polygon":
+                pts = np.vstack([pts, pts[:1]])
+            return label_layout.densify(pts, bounds=(self.viewport().width(), self.viewport().height()))
+
+        cache = {id(g): dense(g) for g in self.graphics}
+        obstacles = list(cache.values())
+        if self.roi is not None:
+            handles = re_.handle_positions(self.roi, self._px(ROTATE_PX)).values()
+            obstacles += [np.asarray(list(handles), float).reshape(-1, 2) * k + (dx, dy)] * 3
+
+        fonts = {}
+        for kind, weight in (("title", QFont.Weight.Bold), ("main", QFont.Weight.Normal),
+                             ("detail", QFont.Weight.Normal), ("note", QFont.Weight.Bold)):
+            f = QFont()
+            f.setFamilies(LABEL_FONTS)
+            f.setPointSizeF(LABEL_PT - 1 if kind == "detail" else LABEL_PT)
+            f.setWeight(weight)
+            fonts[kind] = f
+        metrics = {kind: QFontMetricsF(f) for kind, f in fonts.items()}
+
+        entries = self._label_texts()
+        items = []
+        for i, (g, lines) in enumerate(entries):
+            w = max(metrics[t].horizontalAdvance(s) for t, s in lines) + 18
+            h = sum(metrics[t].height() for t, _ in lines) + 6
+            focus = bool(g.step) and g.step == self.focus_step
+            # ưu tiên chỗ đẹp: bước đang chọn, rồi KHÔNG ĐẠT, rồi nhãn có tên bước, rồi phần còn lại
+            rank = 0 if focus else 1 if g.ok is False else 2 if lines[0][0] == "title" else 3
+            items.append(label_layout.Item(i, (w, h), cache[id(g)], rank))
+        size = (self.viewport().width(), self.viewport().height())
+        # Hai dòng thông báo ở góc trái cũng là chỗ đã có chữ: nhãn không được đè lên.
+        taken = [self._note_rect(self.notice, NOTE_Y, metrics).getRect()] if self.notice else []
+        placed = label_layout.place(items, size, obstacles, self._label_memory, taken)
+        if any(it.key not in placed and it.visible(size) for it in items):     # sẽ có dòng "còn N nhãn ẩn"
+            taken = taken + [self._note_rect("0" * 48, size[1] - 32, metrics).getRect()]
+            placed = label_layout.place(items, size, obstacles, self._label_memory, taken)
+        self._label_memory = {key: p.slot for key, p in placed.items()}
+        self.hidden_labels = sum(1 for it in items if it.visible(size)) - len(placed)
+
         painter.save()
         painter.resetTransform()       # từ đây là tọa độ viewport
-        painter.setFont(QFont("Consolas", 9))
-        painter.setPen(QColor(0, 0, 0, 200))
-        painter.drawText(QPointF(screen.x() + 5, screen.y() - 3), text)
-        painter.setPen(color)
-        painter.drawText(QPointF(screen.x() + 4, screen.y() - 4), text)
+        for i, p in placed.items():    # đường dẫn vẽ trước để nằm dưới mọi khung chữ
+            if p.leader is not None:
+                (x0, y0), (x1, y1) = p.leader
+                painter.setPen(QPen(QColor(0, 0, 0, 170), 3))
+                painter.drawLine(QPointF(x0, y0), QPointF(x1, y1))
+                painter.setPen(QPen(self._label_color(entries[i][0]), 1.3))
+                painter.drawLine(QPointF(x0, y0), QPointF(x1, y1))
+        for i, p in placed.items():
+            g, lines = entries[i]
+            self._draw_card(painter, QRectF(*p.rect), g, lines, fonts, metrics)
+            self.placed_labels.append(("\n".join(t for _, t in lines), QRectF(*p.rect)))
+        if self.hidden_labels > 0:
+            text = f"{self.hidden_labels} nhãn chưa có chỗ hiện, phóng to để xem"
+            self._draw_note(painter, text, size[1] - 32, QColor(255, 210, 110), fonts, metrics)
+        if self.notice:
+            self._draw_note(painter, self.notice, NOTE_Y, QColor(255, 150, 140), fonts, metrics)
         painter.restore()
+
+    @staticmethod
+    def _note_rect(text, y, metrics) -> QRectF:
+        return QRectF(8, y, metrics["note"].horizontalAdvance(text) + 16, metrics["note"].height() + 6)
+
+    def _draw_note(self, painter, text, y, color, fonts, metrics):
+        r = self._note_rect(text, y, metrics)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(20, 22, 26, 225))
+        painter.drawRoundedRect(r, 3, 3)
+        painter.setFont(fonts["note"])
+        painter.setPen(color)
+        painter.drawText(r, Qt.AlignmentFlag.AlignCenter, text)
+
+    @staticmethod
+    def _label_color(g: Graphic) -> QColor:
+        """Lục/đỏ CHỈ dùng cho đạt/không đạt. Không lấy màu nét vẽ: trục x của Fixture màu đỏ sẽ trông như báo lỗi."""
+        return COLOR_LABEL_PLAIN if g.ok is None else COLOR_LABEL_OK if g.ok else COLOR_LABEL_NG
+
+    def _draw_card(self, painter, r: QRectF, g: Graphic, lines, fonts, metrics):
+        focus = bool(g.step) and g.step == self.focus_step
+        painter.setPen(QPen(QColor(255, 255, 255), 1.5) if focus else
+                       QPen(COLOR_LABEL_NG, 1.2) if g.ok is False else Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(20, 22, 26, 225))
+        painter.drawRoundedRect(r, 3, 3)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(self._label_color(g))
+        painter.drawRect(QRectF(r.left() + 2, r.top() + 3, 3, r.height() - 6))
+        y = r.top() + 3
+        text_color = {"title": QColor(255, 255, 255), "main": QColor(240, 240, 240),
+                      "detail": QColor(190, 196, 204), "note": QColor(255, 150, 140)}
+        for kind, text in lines:
+            painter.setFont(fonts[kind])
+            painter.setPen(text_color[kind])
+            painter.drawText(QPointF(r.left() + 10, y + metrics[kind].ascent()), text)
+            y += metrics[kind].height()
 
     def _draw_annulus(self, painter, roi: re_.AnnulusShape):
         """Hai cung + hai bán kính đóng hai đầu (nếu không đủ vòng). Mũi tên chiều quét trên tia giữa cung:

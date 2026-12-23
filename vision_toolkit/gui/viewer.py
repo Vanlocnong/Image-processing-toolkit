@@ -35,7 +35,7 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QColor, QIcon, QKeySequence, QPixmap
+from PySide6.QtGui import QAction, QActionGroup, QColor, QIcon, QKeySequence, QPixmap
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDockWidget,
                                QDoubleSpinBox, QFileDialog,
                                QFormLayout, QGroupBox, QHeaderView, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
@@ -53,7 +53,7 @@ from .. import __version__
 from . import app_paths, crash_log
 from . import roi_edit as re_
 from .batch_dialog import BatchDialog
-from .image_view import ImageView
+from .image_view import LABEL_MODES, ImageView
 from .qt_image import gray_to_qimage
 from .profile_plot import ProfilePlot
 from ..core.params import Param
@@ -380,7 +380,8 @@ class MainWindow(QMainWindow):
         self.pipe_table.itemSelectionChanged.connect(self._pipeline_row_selected)
         self.pipe_table.cellDoubleClicked.connect(lambda *_: self.edit_gauge_dialog())
         lay.addWidget(self.pipe_table, 1)
-        hint = QLabel("Bấm một dòng: bảng Kết quả bên phải hiện chi tiết bước đó. Bấm đúp dòng Gauge: sửa dung sai.")
+        hint = QLabel("Bấm một dòng: nhãn bước đó trên ảnh có viền trắng và hiện đủ chi tiết. "
+                      "Bấm đúp dòng Gauge: sửa dung sai. Phím L: đổi kiểu nhãn trên ảnh.")
         hint.setStyleSheet("color: gray")
         hint.setWordWrap(True)
         lay.addWidget(hint)
@@ -415,6 +416,16 @@ class MainWindow(QMainWindow):
         self._action(v, "100 %", "1", lambda: self.view.set_zoom(1.0))
         self._action(v, "Phóng to ×8 (thấy lưới pixel)", "8", lambda: self.view.set_zoom(8.0))
         self._action(v, "Xóa ROI", "Delete", lambda: self.view.set_roi(None))
+        lm = v.addMenu("Nhãn chữ trên ảnh")
+        self.label_actions = {}
+        group = QActionGroup(self)
+        for mode, text in LABEL_MODES.items():
+            a = self._action(lm, text, "", lambda _=False, mode=mode: self.view.set_label_mode(mode))
+            a.setCheckable(True)
+            a.setChecked(mode == self.view.label_mode)
+            group.addAction(a)
+            self.label_actions[mode] = a
+        self._action(v, "Đổi kiểu nhãn (gọn / đầy đủ / tắt)", "L", self.next_label_mode)
 
         r = self.menuBar().addMenu("&Run")
         self._action(r, "Chạy Tool", "F5", self.run_tool)
@@ -431,6 +442,13 @@ class MainWindow(QMainWindow):
 
         h = self.menuBar().addMenu("&Trợ giúp")
         self._action(h, "Giới thiệu…", "", self.show_about)
+
+    def next_label_mode(self):
+        modes = list(LABEL_MODES)
+        mode = modes[(modes.index(self.view.label_mode) + 1) % len(modes)]
+        self.label_actions[mode].setChecked(True)
+        self.view.set_label_mode(mode)
+        self.statusBar().showMessage(f"Nhãn trên ảnh: {LABEL_MODES[mode]}  (phím L để đổi)")
 
     def about_text(self) -> str:
         """Phiên bản + chỗ để file: thứ đầu tiên cần hỏi khi máy khác báo lỗi."""
@@ -951,7 +969,8 @@ class MainWindow(QMainWindow):
 
     def _draw_pipeline(self):
         if self.pipeline_result is not None:
-            self.view.set_graphics(self.pipeline_result.graphics(rois=self.pipe_rois.isChecked()))
+            res = self.pipeline_result
+            self.view.set_graphics(res.graphics(rois=self.pipe_rois.isChecked()), "   ".join(res.unseen_failures()))
 
     @staticmethod
     def _step_text(st) -> str:
@@ -1002,6 +1021,9 @@ class MainWindow(QMainWindow):
         if st is None:
             return
         r = st.result
+        # Gauge mode "value" không có nhãn riêng (gộp vào bước nguồn) nên làm nổi nhãn của bước nguồn.
+        shown = {g.step for g in self.view.graphics if g.label}
+        self.view.set_focus_step(name if name in shown or not st.sources else st.sources[0])
         self.summary.setStyleSheet("" if r.success else "color: #e05050")
         self.summary.setText(f"[{name}] {self._step_text(st)}")
         if st.kind == "fixture" and r.success:

@@ -47,12 +47,22 @@ class Graphic:
             "xmark" (dấu × tại từng điểm: Finder dùng cho điểm ngoại lai, buổi 5)
     points  danh sách (x, y)
     color   (R, G, B)
-    label   chữ ghi chú cạnh điểm đầu, có thể rỗng
+    label   chữ ghi chú, có thể rỗng (" " = chỉ hiện tên bước). DÒNG ĐẦU là số chính (luôn hiện), các dòng sau chỉ hiện ở chế độ "Đầy đủ"
+
+    Các trường dưới chỉ để GUI sắp chữ (buổi 15 bổ sung), không ảnh hưởng số đo:
+    detail  True = cả nhãn này là chi tiết phụ, chỉ hiện ở chế độ "Đầy đủ" (vd. vị trí từng cạnh khi đã có bề rộng)
+    step    tên bước Pipeline sinh ra nét này (Pipeline tự điền); nhãn đầu tiên của bước mang tên bước làm tiêu đề
+    note    dòng cảnh báo luôn hiện, vd. "KHÔNG ĐẠT · giới hạn 23.900 … 24.100"
+    ok      True/False = đã so dung sai; None = chưa gauge
     """
     kind: str
     points: list[tuple[float, float]]
     color: tuple[int, int, int] = (0, 255, 0)
     label: str = ""
+    detail: bool = False
+    step: str = ""
+    note: str = ""
+    ok: bool | None = None
 
 
 @dataclass

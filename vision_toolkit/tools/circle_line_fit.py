@@ -507,9 +507,9 @@ class CircleFinderTool(_FinderBase):
         })
         t = np.linspace(0, 2 * np.pi, 181)
         graphics.append(Graphic("polygon", [(model.cx + model.r * np.cos(a), model.cy + model.r * np.sin(a))
-                                            for a in t[:-1]], COLOR_FIT, label=f"r = {model.r:.3f}"))
-        graphics.append(Graphic("cross", [(model.cx, model.cy)], COLOR_FIT,
-                                label=f"({model.cx:.3f}, {model.cy:.3f})"))
+                                            for a in t[:-1]], COLOR_FIT,
+                                label=f"r = {model.r:.3f} px\ntâm ({model.cx:.3f}, {model.cy:.3f})"))
+        graphics.append(Graphic("cross", [(model.cx, model.cy)], COLOR_FIT))
         graphics += self._point_graphics(values["points"])
         message = "" if values["n_used"] == values["n_found"] else \
             f"Loại {values['n_found'] - values['n_used']} điểm ngoại lai"

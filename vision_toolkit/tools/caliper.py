@@ -276,9 +276,9 @@ class CaliperTool(Tool):
         for k, e in enumerate(edges):
             color = (60, 200, 80) if e["polarity"] == DARK_TO_LIGHT else (230, 60, 60)
             out.append(Graphic("polyline", [to_xy(e["pos"], across[0]), to_xy(e["pos"], across[1])],
-                               color, label=f"{k}: {e['pos']:.3f}"))
+                               color, label=f"{k}: {e['pos']:.3f}", detail=width is not None))
         if width is not None:
             mid = (across[0] + across[1]) / 2
             out.append(Graphic("polyline", [to_xy(edges[0]["pos"], mid), to_xy(edges[1]["pos"], mid)],
-                               (255, 220, 0), label=f"W = {width:.3f}"))
+                               (255, 220, 0), label=f"W = {width:.3f} px"))
         return out

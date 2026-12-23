@@ -33,7 +33,7 @@ Pipeline không giữ trạng thái giữa hai lần run (trừ pose_train): m�
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -136,14 +136,54 @@ class PipelineResult:
         return DAT if self.passed else KHONG_DAT if self.success else LOI
 
     def graphics(self, rois: bool = True) -> list[Graphic]:
-        """Gộp nét vẽ của mọi bước; mỗi bước có thêm ROI đã dời (xanh lơ, ghi tên bước)."""
-        out = []
+        """Gộp nét vẽ của mọi bước; mỗi bước có thêm ROI đã dời (xanh lơ).
+
+        Mỗi bước chỉ nên có MỘT nhãn chính, nếu không chữ dày đặc quanh cùng một chỗ:
+        - tên bước nằm ở `step`, GUI ghép vào nhãn đầu tiên của bước (không thêm nhãn riêng cho ROI);
+        - bước không tự ghi được gì (lỗi, bị bỏ qua, 0 blob) thì ROI mang nhãn thay, để vẫn thấy tên và lý do;
+        - Gauge mode "value" chấm chính con số của bước nguồn, nên gộp vào nhãn của bước đó.
+        """
+        out: list[Graphic] = []
+        main: dict[str, int] = {}                 # tên bước → chỗ của nhãn chính trong `out`
         for s in self.steps.values():
+            own = s.result.graphics if s.success or s.kind != "fixture" else []
+            src = main.get(s.sources[0]) if s.kind == "gauge" and len(s.sources) == 1 else None
+            if src is not None and s.success:
+                g, ok = out[src], s.result.passed
+                note = next((x.note if x.label in g.label else f"{s.name} = {x.label}\n{x.note}" for x in own if x.note), "")
+                out[src] = replace(g, ok=ok if g.ok is None else g.ok and ok, color=own[0].color if own else g.color,
+                                   note="\n".join(t for t in (g.note, note) if t),
+                                   label=f"{g.label}\n{s.name}: {'ĐẠT' if ok else 'KHÔNG ĐẠT'}")
+                continue
+            own = [replace(g, step=s.name) for g in own]
+            has_label = any(g.label and not g.detail for g in own)
+            frame = []
             if rois and s.roi is not None:
-                out += roi_graphics(s.roi, COLOR_ROI, s.name)
-            if s.success or s.kind != "fixture":
-                out += s.result.graphics
+                frame = [replace(g, step=s.name) for g in roi_graphics(s.roi, COLOR_ROI)]
+                if frame and not has_label:
+                    bad = s.status != "OK"
+                    n = s.result.values.get("count")
+                    frame[0] = replace(frame[0], label="0 kết quả" if n == 0 and not bad else " ", note=s.status if bad else "", ok=False if bad else None)
+            start = len(out)
+            out += frame + own
+            for i in range(start, len(out)):
+                if out[i].label and not out[i].detail:
+                    main[s.name] = i
+                    if s.result.passed is not None and out[i].ok is None:      # vd. Blob có đếm số lượng
+                        out[i] = replace(out[i], ok=s.result.passed, note="" if s.result.passed else KHONG_DAT)
+                    break
         return out
+
+    def unseen_failures(self) -> list[str]:
+        """Bước lỗi / KHÔNG ĐẠT mà không có chỗ nào trên ảnh để ghi (vd. PatternMatch tìm cả ảnh mà không thấy mẫu)."""
+        shown = {g.step for g in self.graphics() if g.label}
+
+        def caused_above(s):                  # chỉ báo nguyên nhân gốc, không kể các bước lỗi dây chuyền
+            return any(self.steps[src].status != "OK" for src in s.sources if src in self.steps)
+        return [f"{s.name}: {s.status}" + (f" · {s.result.message}" if s.result.message else "")
+                for s in self.steps.values() if not caused_above(s)
+                and s.status not in ("OK", "BỎ QUA") and s.name not in shown
+                and not (s.kind == "gauge" and any(src in shown for src in s.sources))]
 
     def to_dict(self) -> dict:
         return {"success": self.success, "passed": self.passed, "elapsed_ms": round(self.elapsed_ms, 3),
@@ -293,7 +333,7 @@ class Pipeline:
         values = {"x": pose.tx, "y": pose.ty, "angle_deg": pose.angle_deg, "dx": dx, "dy": dy, "dangle_deg": da,
                   "sources": list(step.sources)}
         r = ToolResult("Fixture", values=values, points=[(pose.tx, pose.ty)], pose=pose,
-                       graphics=axis_graphics(pose, step.axis_length, step.name))
+                       graphics=axis_graphics(pose, step.axis_length, " "))
         r.elapsed_ms = (time.perf_counter() - t0) * 1000
         return StepResult(step.name, "fixture", r, None, T, sources=step.sources)
 

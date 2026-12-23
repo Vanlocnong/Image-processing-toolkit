@@ -673,9 +673,9 @@ class PatternMatchTool(Tool):
         g = []
         for m in matches:
             color = COLOR_MATCH if m["score"] >= 0.8 else COLOR_WEAK
-            label = f"#{m['id']} {m['score']:.3f}"
+            label = (f"#{m['id']} " if len(matches) > 1 else "") + f"điểm {m['score']:.3f}"
             if m["angle"]:
-                label += f" {m['angle']:+.2f}°"
+                label += f" · {m['angle']:+.2f}°"
             g.append(Graphic("polygon", m["corners"], color, label=label))
             g.append(Graphic("cross", [(m["x"], m["y"])], color))
             # mũi chỉ hướng trục +x của mẫu: từ tâm tới giữa cạnh phải ⇒ nhìn là biết vật quay bao nhiêu
