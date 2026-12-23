@@ -60,7 +60,7 @@ def save_tool(path, tool: Tool, roi: ROI | None = None, image_path: str | None =
 def load_tool(path) -> tuple[Tool, ROI | None, dict]:
     path = Path(path)
     try:
-        d = json.loads(path.read_text(encoding="utf-8"))
+        d = json.loads(path.read_text(encoding="utf-8-sig"))
     except json.JSONDecodeError as exc:
         raise ValueError(f"File JSON hỏng ở dòng {exc.lineno}, cột {exc.colno}: {exc.msg}") from None
     return tool_from_dict(d)

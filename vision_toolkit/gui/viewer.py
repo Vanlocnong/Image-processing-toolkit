@@ -1,7 +1,7 @@
 """Viewer tối giản: mở ảnh, vẽ ROI bằng chuột, chọn Tool, bấm Run, xem overlay + kết quả.
 
 Chạy:
-    python -m vision_toolkit.gui.viewer [đường_dẫn_ảnh | file_pipeline.json]
+    python -m vision_toolkit.gui.viewer [đường_dẫn_ảnh | file_job.json]
 
 Luồng dữ liệu (viewer KHÔNG chứa thuật toán):
 
@@ -25,6 +25,8 @@ liệt kê từng bước + trạng thái; ROI đã dời theo Fixture vẽ màu
 PgDown / PgUp: ảnh kế tiếp / trước trong cùng thư mục ⇒ duyệt nhanh cả loạt ảnh, pipeline tự chạy lại.
 Gauge (buổi 12): bấm đúp dòng Gauge (hoặc nút "Dung sai…") để sửa danh nghĩa / dung sai rồi chạy lại ngay.
 Viewer chỉ gọi Pipeline.run(image) và hiển thị; Fixture/Pipeline nằm ở core/.
+Chạy cả thư mục (buổi 15): Pipeline ▸ "Chạy cả thư mục…" (Ctrl+F6), cửa sổ riêng ở batch_dialog.py, kết quả ra CSV.
+Mở file job (buổi 15): menu nào cũng đi qua open_job_file, tự nhận ra file là Tool + ROI hay Pipeline.
 """
 from __future__ import annotations
 
@@ -40,15 +42,17 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDia
                                QPushButton, QScrollArea, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ..core.tool import Graphic, ToolResult
-from ..io.image_source import load_gray
+from ..io.image_source import list_images, load_gray
+from ..io.job_file import PIPELINE, job_kind
 from ..io.pipeline_file import load_pipeline, save_pipeline
 from ..io.tool_file import load_tool, save_tool
 from ..core.fixture import FixtureError
-from ..core.pipeline import GaugeStep, Pipeline, PipelineResult
+from ..core.pipeline import DAT, LOI, GaugeStep, Pipeline, PipelineResult
 from ..tools.pattern_match import train_template
 from .. import __version__
 from . import app_paths, crash_log
 from . import roi_edit as re_
+from .batch_dialog import BatchDialog
 from .image_view import ImageView
 from .qt_image import gray_to_qimage
 from .profile_plot import ProfilePlot
@@ -58,7 +62,6 @@ from .tool_registry import GAUGE, PIPELINE_SPECS, TOOLS, ToolSpec
 ROOT_DIR = app_paths.resource_root()                  # mã nguồn: thư mục dự án; bản .exe: thư mục _internal
 SAMPLES_DIR = ROOT_DIR / "samples" / "images"
 PLATE_DIR = ROOT_DIR / "samples" / "plate"          # ảnh tấm chi tiết cho Pipeline + Fixture (buổi 11)
-IMAGE_EXTS = {".png", ".bmp", ".tif", ".tiff", ".jpg", ".jpeg"}
 TOOL_FILTER = "Tool + ROI (*.json);;Tất cả (*)"
 PIPELINE_FILTER = "Pipeline (*.json);;Tất cả (*)"
 IMAGE_FILTER = "Ảnh (*.png *.bmp *.tif *.tiff *.jpg *.jpeg);;Tất cả (*)"
@@ -249,6 +252,7 @@ class MainWindow(QMainWindow):
         self.pipeline: Pipeline | None = None
         self.pipeline_train_image: Path | None = None
         self.pipeline_result: PipelineResult | None = None
+        self.batch_dialog: BatchDialog | None = None
 
         self.view = ImageView()
         self.setCentralWidget(self.view)
@@ -352,7 +356,8 @@ class MainWindow(QMainWindow):
         lay.addWidget(self.pipe_name)
         row = QHBoxLayout()
         for text, slot in (("Mở…", self.load_pipeline_dialog), ("Chạy (F6)", self.run_pipeline),
-                           ("Train lại", self.train_pipeline), ("Dung sai…", self.edit_gauge_dialog)):
+                           ("Cả thư mục…", self.open_batch_dialog), ("Train lại", self.train_pipeline),
+                           ("Dung sai…", self.edit_gauge_dialog)):
             b = QPushButton(text)
             b.clicked.connect(slot)
             row.addWidget(b)
@@ -418,6 +423,7 @@ class MainWindow(QMainWindow):
         p = self.menuBar().addMenu("&Pipeline")
         self._action(p, "Mở Pipeline…", "Ctrl+Shift+P", self.load_pipeline_dialog)
         self._action(p, "Chạy Pipeline", "F6", self.run_pipeline)
+        self._action(p, "Chạy cả thư mục, ghi CSV…", "Ctrl+F6", self.open_batch_dialog)
         self._action(p, "Train lại Fixture trên ảnh này", "", self.train_pipeline)
         self._action(p, "Sửa dung sai Gauge đang chọn…", "", self.edit_gauge_dialog)
         self._action(p, "Lưu Pipeline…", "", self.save_pipeline_dialog)
@@ -482,11 +488,11 @@ class MainWindow(QMainWindow):
             self.run_tool()
 
     def step_image(self, delta: int) -> bool:
-        """Mở ảnh kế tiếp (delta = +1) / trước (−1) trong cùng thư mục, theo thứ tự tên file, quay vòng."""
+        """Mở ảnh kế tiếp (delta = +1) / trước (−1) trong cùng thư mục, cùng thứ tự với khi chạy cả thư mục, quay vòng."""
         if self.path is None or not self.path.parent.is_dir():
             self.statusBar().showMessage("Chưa mở ảnh từ file nào")
             return False
-        files = sorted(f for f in self.path.parent.iterdir() if f.suffix.lower() in IMAGE_EXTS)
+        files = list_images(self.path.parent)
         if not files:
             return False
         try:
@@ -502,7 +508,21 @@ class MainWindow(QMainWindow):
     def dropEvent(self, e):
         urls = e.mimeData().urls()
         if urls:
-            self.open_image(urls[0].toLocalFile())
+            self.open_path(urls[0].toLocalFile())
+
+    def open_path(self, path) -> bool:
+        """Kéo thả / dòng lệnh: .json là file job, còn lại là ảnh."""
+        return self.open_job_file(path) if str(path).lower().endswith(".json") else self.open_image(path)
+
+    def open_job_file(self, path) -> bool:
+        """Mở file job bất kỳ. Loại file đọc từ nội dung, nên chọn từ menu nào cũng mở đúng."""
+        try:
+            kind = job_kind(path)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Không mở được file", str(exc))
+            self.statusBar().showMessage(f"Không mở được file: {exc}")
+            return False
+        return self.load_pipeline_file(path) if kind == PIPELINE else self.load_tool_file(path)
 
     # ------------------------------------------------------------------ tool
 
@@ -597,7 +617,7 @@ class MainWindow(QMainWindow):
     def load_tool_dialog(self):
         path, _ = QFileDialog.getOpenFileName(self, "Mở Tool + ROI", str(app_paths.open_jobs_dir()), TOOL_FILTER)
         if path:
-            self.load_tool_file(path)
+            self.open_job_file(path)
 
     def save_tool_file(self, path) -> bool:
         if self.spec().trainable and self.template is None:
@@ -626,6 +646,20 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Không mở được file Tool", str(exc))
             self.statusBar().showMessage(f"Không mở được file Tool: {exc}")
             return False
+        # Hỏi về ảnh TRƯỚC khi đổi bất cứ gì: bấm Hủy thì viewer còn nguyên như cũ.
+        img = app_paths.resolve_image(info.get("image"))
+        found = img is not None and img.is_file()
+        note, use_file_image = "", found and self.image is None
+        if img is not None and not found and self.image is None:
+            note = f"  ·  Không tìm thấy ảnh ghi trong file: {img}"
+        elif img is not None and self.image is not None and not self._is_current(img):
+            choice = self._ask_image(img, found)
+            if choice == "huy":
+                self.statusBar().showMessage("Đã hủy mở file Tool")
+                return False
+            use_file_image = choice == "file"
+            if choice == "giu":
+                note = f"  ·  CHÚ Ý: ROI vẽ trên {img.name}, đang chạy trên {self._image_name()}"
         self._loading = True
         try:
             self.tool_combo.setCurrentText(tool.name)          # → _select_tool: form mới, hidden_params = {}
@@ -637,17 +671,38 @@ class MainWindow(QMainWindow):
             self.hidden_params = {k: v for k, v in params.items() if k not in shown}
             if spec.trainable:
                 self._set_template(tool.template, None)
-            img = app_paths.resolve_image(info.get("image"))
-            if self.image is None and img and img.is_file():
+            if use_file_image:
                 self.open_image(img)
             if shape is not None:
                 self.roi_editor.set_kind(shape.kind)
                 self.view.set_roi(shape)
         finally:
             self._loading = False
-        self.statusBar().showMessage(f"Đã mở {tool.name} từ {path}")
+        self.statusBar().showMessage(f"Đã mở {tool.name} từ {path}{note}")
         self._maybe_run()
         return True
+
+    def _image_name(self) -> str:
+        return self.path.name if self.path else "ảnh trong bộ nhớ"
+
+    def _is_current(self, img: Path) -> bool:
+        """img có phải ảnh đang mở không. So đường dẫn đầy đủ: hai thư mục khác nhau có thể cùng có "a.png"."""
+        return self.path is not None and Path(self.path).resolve() == img.resolve()
+
+    def _ask_image(self, img: Path, found: bool) -> str:
+        """File Tool được lưu với ảnh khác ảnh đang mở: ROI có thể nằm sai chỗ. Trả về "file" / "giu" / "huy"."""
+        box = QMessageBox(QMessageBox.Icon.Question, "File Tool dùng ảnh khác",
+                          f"ROI trong file này vẽ trên ảnh:  {img.name}\nẢnh đang mở:  {self._image_name()}\n\n"
+                          "ROI giữ nguyên tọa độ, nên trên ảnh khác nó có thể nằm sai chỗ."
+                          + ("" if found else f"\n\nKhông tìm thấy ảnh của file: {img}"), parent=self)
+        use = box.addButton(f"Mở {img.name}", QMessageBox.ButtonRole.AcceptRole) if found else None
+        keep = box.addButton("Giữ ảnh đang mở", QMessageBox.ButtonRole.DestructiveRole)
+        cancel = box.addButton("Hủy", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(use or cancel)
+        box.setEscapeButton(cancel)
+        box.exec()
+        clicked = box.clickedButton()
+        return "file" if use is not None and clicked is use else "giu" if clicked is keep else "huy"
 
     def train_from_roi(self) -> bool:
         """Cắt vùng ROI chữ nhật hiện tại thành mẫu. Sau đó vẽ ROI mới làm vùng tìm."""
@@ -731,7 +786,7 @@ class MainWindow(QMainWindow):
     def load_pipeline_dialog(self):
         path, _ = QFileDialog.getOpenFileName(self, "Mở Pipeline", str(app_paths.open_jobs_dir()), PIPELINE_FILTER)
         if path:
-            self.load_pipeline_file(path)
+            self.open_job_file(path)
 
     def save_pipeline_dialog(self):
         if self.pipeline is None:
@@ -814,6 +869,30 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Đã mở Pipeline {pipe.name} từ {path}")
         return True
 
+    # --- chạy cả thư mục (buổi 15) ---
+
+    def open_batch_dialog(self) -> BatchDialog | None:
+        """Mở cửa sổ chạy hàng loạt (không chặn viewer: bấm đúp một dòng thì ảnh mở ở đây)."""
+        if self.pipeline is None:
+            self.statusBar().showMessage("Mở Pipeline trước, rồi mới chạy cả thư mục")
+            return None
+        if self.batch_dialog is not None:
+            if self.batch_dialog.running:                       # một lô một lúc
+                self.batch_dialog.raise_()
+                return self.batch_dialog
+            self.batch_dialog.close()
+            self.batch_dialog.deleteLater()
+        folder = self.path.parent if self.path is not None else None
+        self.batch_dialog = BatchDialog(self.pipeline, folder, self)
+        self.batch_dialog.open_requested.connect(self.open_image)
+        self.batch_dialog.show()
+        return self.batch_dialog
+
+    def closeEvent(self, e):
+        if self.batch_dialog is not None:
+            self.batch_dialog.close()                           # chờ luồng phụ xong ảnh hiện tại
+        super().closeEvent(e)
+
     def close_pipeline(self):
         self.pipeline, self.pipeline_result = None, None
         self.pipe_name.setText("Chưa mở Pipeline")
@@ -838,12 +917,8 @@ class MainWindow(QMainWindow):
         self.pipeline_result = res
         self._fill_pipeline_table(res)
         self._draw_pipeline()
-        if res.passed:
-            text, color = "ĐẠT", "#2E9E4F"
-        elif res.success:
-            text, color = "KHÔNG ĐẠT", "#C0392B"
-        else:
-            text, color = "LỖI (có bước không chạy được)", "#C0392B"
+        text = res.verdict + (" (có bước không chạy được)" if res.verdict == LOI else "")
+        color = "#2E9E4F" if res.verdict == DAT else "#C0392B"
         self.pipe_verdict.setText(f"{text}   ({res.elapsed_ms:.0f} ms)")
         self.pipe_verdict.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {color}")
         return res
@@ -906,14 +981,10 @@ class MainWindow(QMainWindow):
                 tool += f"  [{step.fixture}]"
             if st is None:
                 status, text, ms, color = "", "", "", None
-            elif st.skipped:
-                status, text, ms, color = "BỎ QUA", st.result.message, "", "#C0392B"
-            elif not st.success:
-                status, text, ms, color = "LỖI", st.result.message, f"{st.result.elapsed_ms:.1f}", "#C0392B"
-            elif st.result.passed is False:
-                status, text, ms, color = "KHÔNG ĐẠT", self._step_text(st), f"{st.result.elapsed_ms:.1f}", "#C0392B"
             else:
-                status, text, ms, color = "OK", self._step_text(st), f"{st.result.elapsed_ms:.1f}", "#2E9E4F"
+                status, text = st.status, self._step_text(st)
+                ms = "" if st.skipped else f"{st.result.elapsed_ms:.1f}"
+                color = "#2E9E4F" if status == "OK" else "#C0392B"
             for j, val in enumerate((step.name, status, text, tool, ms)):
                 item = QTableWidgetItem(str(val))
                 item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
@@ -987,10 +1058,7 @@ def main(argv=None):
     w = MainWindow()
     w.show()
     if len(argv) > 1:
-        if argv[1].lower().endswith(".json"):      # file Pipeline: mở luôn (kèm ảnh train ghi trong file)
-            w.load_pipeline_file(argv[1])
-        else:
-            w.open_image(argv[1])
+        w.open_path(argv[1])                       # ảnh, hoặc file job (kèm ảnh ghi trong file)
     return app.exec()
 
 

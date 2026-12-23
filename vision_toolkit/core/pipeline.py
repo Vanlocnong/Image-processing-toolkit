@@ -46,6 +46,8 @@ COLOR_ROI = (0, 200, 255)          # ROI đã dời theo fixture (xanh lơ)
 COLOR_AXIS_X = (255, 80, 80)       # trục x của fixture (đỏ)
 COLOR_AXIS_Y = (80, 220, 80)       # trục y của fixture (lục)
 
+DAT, KHONG_DAT, LOI = "ĐẠT", "KHÔNG ĐẠT", "LỖI"      # kết luận cho cả ảnh: viewer, CSV, tự kiểm tra dùng chung
+
 FORMAT = "vision_toolkit.pipeline"
 VERSION = 2                        # 2 (buổi 12): thêm bước "gauge". File không có gauge vẫn ghi version 1.
 
@@ -88,10 +90,20 @@ class StepResult:
     roi: ROI | None = None
     transform: Transform2D | None = None
     skipped: bool = False
+    sources: tuple[str, ...] = ()     # tên bước mà Fixture / Gauge này lấy kết quả: để lần ngược về nguyên nhân gốc
 
     @property
     def success(self) -> bool:
         return self.result.success
+
+    @property
+    def status(self) -> str:
+        """Trạng thái của riêng bước này: OK / KHÔNG ĐẠT / LỖI / BỎ QUA."""
+        if self.skipped:
+            return "BỎ QUA"
+        if not self.success:
+            return LOI
+        return KHONG_DAT if self.result.passed is False else "OK"
 
     def to_train(self, x, y):
         """Đổi điểm đo trên ảnh hiện tại về hệ tọa độ ảnh train (để so với lúc train / dung sai bản vẽ)."""
@@ -117,6 +129,11 @@ class PipelineResult:
     def passed(self) -> bool:
         """Đạt: mọi bước chạy được VÀ không bước nào báo passed=False."""
         return self.success and all(s.result.passed is not False for s in self.steps.values())
+
+    @property
+    def verdict(self) -> str:
+        """Ba kết luận, không phải hai: LỖI (không đo được) khác KHÔNG ĐẠT (đo được, ngoài dung sai)."""
+        return DAT if self.passed else KHONG_DAT if self.success else LOI
 
     def graphics(self, rois: bool = True) -> list[Graphic]:
         """Gộp nét vẽ của mọi bước; mỗi bước có thêm ROI đã dời (xanh lơ, ghi tên bước)."""
@@ -271,14 +288,14 @@ class Pipeline:
         except FixtureError as exc:
             r = ToolResult("Fixture", success=False, message=str(exc))
             r.elapsed_ms = (time.perf_counter() - t0) * 1000
-            return StepResult(step.name, "fixture", r)
+            return StepResult(step.name, "fixture", r, sources=step.sources)
         dx, dy, da = offset_from_train(T, step.fixture.train_pose)
         values = {"x": pose.tx, "y": pose.ty, "angle_deg": pose.angle_deg, "dx": dx, "dy": dy, "dangle_deg": da,
                   "sources": list(step.sources)}
         r = ToolResult("Fixture", values=values, points=[(pose.tx, pose.ty)], pose=pose,
                        graphics=axis_graphics(pose, step.axis_length, step.name))
         r.elapsed_ms = (time.perf_counter() - t0) * 1000
-        return StepResult(step.name, "fixture", r, None, T)
+        return StepResult(step.name, "fixture", r, None, T, sources=step.sources)
 
     @staticmethod
     def _run_gauge(step: GaugeStep, done: dict[str, StepResult]) -> StepResult:
@@ -287,9 +304,9 @@ class Pipeline:
             if not done[n].success:
                 why = "bị bỏ qua" if done[n].skipped else f"lỗi: {done[n].result.message}"
                 r = ToolResult(step.tool.name, success=False, message=f"Bỏ qua: nguồn {n!r} {why}")
-                return StepResult(step.name, "gauge", r, skipped=True)
+                return StepResult(step.name, "gauge", r, skipped=True, sources=step.sources)
         r = step.tool.run_results([done[n].result for n in step.sources], step.field)
-        return StepResult(step.name, "gauge", r)
+        return StepResult(step.name, "gauge", r, sources=step.sources)
 
     # --- lưu / nạp -------------------------------------------------------------------------------
     def to_dict(self) -> dict:

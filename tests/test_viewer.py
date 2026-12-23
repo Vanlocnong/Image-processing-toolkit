@@ -469,3 +469,138 @@ def test_gauge_dialog_shows_current_values(win, app, monkeypatch):
     win.pipe_table.selectRow(win.pipeline.names().index("g_rong_ranh"))
     win.edit_gauge_dialog()
     assert win.pipeline.step("g_rong_ranh").tool.tol_minus is None
+
+
+# --- buổi 15: mở file job tự nhận loại, cảnh báo ảnh khác, chạy cả thư mục ---
+
+def _jobs():
+    from vision_toolkit.gui.viewer import ROOT_DIR
+    return ROOT_DIR / "vision_toolkit" / "jobs"
+
+
+@pytest.mark.parametrize("dialog", ["load_tool_dialog", "load_pipeline_dialog"])
+def test_either_menu_opens_either_kind(win, app, monkeypatch, dialog):
+    """Lỗi buổi 14: mở file Tool bằng menu Pipeline thì báo sai định dạng."""
+    from PySide6.QtWidgets import QFileDialog
+    monkeypatch.setattr(QFileDialog, "getOpenFileName",
+                        staticmethod(lambda *a, **k: (str(_jobs() / "vidu_caliper_bar_slanted.json"), "")))
+    getattr(win, dialog)()
+    assert win.last_result["width"] == pytest.approx(80.3, abs=0.02) and win.pipeline is None
+    monkeypatch.setattr(QFileDialog, "getOpenFileName",
+                        staticmethod(lambda *a, **k: (str(_jobs() / "buoi11_tam_chi_tiet.json"), "")))
+    getattr(win, dialog)()
+    assert win.pipeline is not None
+
+
+def test_open_job_file_rejects_other_json(win, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    msgs = []
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: msgs.append(a[2])))
+    (tmp_path / "x.json").write_text("[]", encoding="utf-8")
+    assert not win.open_path(tmp_path / "x.json") and not win.open_path(tmp_path / "khong_co.json")
+    assert len(msgs) == 2
+
+
+@pytest.mark.parametrize("answer", ["file", "giu", "huy"])
+def test_tool_file_on_other_image_asks(win, app, monkeypatch, answer):
+    from vision_toolkit.gui.viewer import SAMPLES_DIR
+    win.open_image(SAMPLES_DIR / "circle.png")
+    before = win.tool_combo.currentText()
+    asked = []
+    monkeypatch.setattr(win, "_ask_image", lambda img, found: asked.append((img.name, found)) or answer)
+    job = _jobs() / "vidu_blob_parts.json"
+    assert win.load_tool_file(job) is (answer != "huy")
+    assert asked == [("parts.png", True)]
+    assert win.path.name == ("parts.png" if answer == "file" else "circle.png")
+    if answer == "huy":
+        assert win.tool_combo.currentText() == before and win.view.roi is None
+    if answer == "giu":
+        assert "CHÚ Ý" in win.statusBar().currentMessage()
+    if answer == "file":                       # đang mở đúng ảnh đó rồi: không hỏi nữa
+        assert win.load_tool_file(job) and len(asked) == 1
+
+
+def test_ask_image_box_buttons(win, monkeypatch):
+    """Hộp thoại thật: nút mặc định là mở ảnh của file; file ảnh không còn thì không có nút đó."""
+    from pathlib import Path
+    from PySide6.QtWidgets import QMessageBox
+    seen = []
+
+    def fake_exec(box):
+        seen.append([b.text() for b in box.buttons()])
+        box.defaultButton().click()
+    monkeypatch.setattr(QMessageBox, "exec", fake_exec)
+    assert win._ask_image(Path("a.png"), True) == "file"
+    assert win._ask_image(Path("a.png"), False) == "huy"
+    assert len(seen[0]) == 3 and len(seen[1]) == 2
+
+
+@pytest.fixture
+def batch(win, app, tmp_path, monkeypatch):
+    from vision_toolkit.gui import app_paths
+    from vision_toolkit.gui.viewer import PLATE_DIR
+    monkeypatch.setattr(app_paths, "results_dir", lambda: tmp_path / "kết quả")
+    win.load_pipeline_file(_jobs() / "buoi12_do_luong.json")
+    dlg = win.open_batch_dialog()
+    dlg.style_combo.setCurrentIndex(dlg.style_combo.findData("quoc_te"))
+    dlg.folder_edit.setText(str(PLATE_DIR))
+    yield dlg
+    dlg.close()
+
+
+def _wait(app, cond, seconds=60):
+    import time
+    end = time.monotonic() + seconds
+    while not cond():
+        assert time.monotonic() < end, "quá thời gian chờ"
+        app.processEvents()
+        time.sleep(0.005)
+
+
+def test_batch_dialog_runs_and_opens_image(win, app, batch):
+    import csv
+    pipe = win.pipeline
+    assert batch.start() and not batch.start()                         # bấm Chạy hai lần: chỉ một lô
+    pipe.step("g_rong_ranh").tool.set_params(nominal=99.0)             # sửa dung sai GIỮA LÚC chạy: lô không đổi
+    _wait(app, lambda: not batch.running)
+    assert batch.summary.counts == {"ĐẠT": 7, "KHÔNG ĐẠT": 4, "LỖI": 1}
+    assert batch.table.rowCount() == 12 and batch.run_btn.isEnabled()
+    with open(batch.run_dir / "ket_qua.csv", encoding="utf-8-sig", newline="") as f:
+        assert [r["ket_luan"] for r in csv.DictReader(f)] == [batch.table.item(i, 2).text() for i in range(12)]
+    pipe.step("g_rong_ranh").tool.set_params(nominal=24.0)
+    batch.table.cellDoubleClicked.emit(9, 0)
+    assert win.path.name == "loi_ranh_27.png" and win.pipeline_result.verdict == "KHÔNG ĐẠT"
+
+
+def test_batch_dialog_stop_and_close_while_running(win, app, batch):
+    batch.start()
+    _wait(app, lambda: batch.table.rowCount() >= 1)
+    batch.stop()
+    _wait(app, lambda: not batch.running)
+    assert batch.summary.stopped and batch.summary.done < 12
+    first = batch.run_dir
+    batch.start()
+    win.close()                                                        # đóng viewer khi đang chạy: không sập
+    assert batch.worker is None or batch.worker.isFinished()
+    assert batch.run_dir != first and (batch.run_dir / "tong_hop.csv").is_file()
+
+
+def test_batch_dialog_reports_problems(win, app, batch, monkeypatch, tmp_path):
+    batch.folder_edit.setText("")
+    assert not batch.start() and "Chưa chọn thư mục" in batch.status.text()
+    batch.folder_edit.setText(str(tmp_path / "không có"))
+    assert not batch.start() and not batch.running
+    from vision_toolkit.gui import batch_dialog
+    from vision_toolkit.gui.viewer import PLATE_DIR
+
+    def full(self, item, image=None):
+        raise OSError("hết chỗ")
+    monkeypatch.setattr(batch_dialog.ResultLogger, "add", full)
+    batch.folder_edit.setText(str(PLATE_DIR))
+    batch.start()
+    _wait(app, lambda: not batch.running)
+    assert "hết chỗ" in batch.status.text() and batch.summary is None
+
+
+def test_batch_needs_pipeline(win):
+    assert win.open_batch_dialog() is None

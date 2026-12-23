@@ -23,8 +23,9 @@ from ..core.pipeline import Pipeline
 from .. import tools as _tools  # noqa: F401  nạp mọi Tool vào Tool._registry, nếu không from_dict báo "Không biết Tool"
 
 
-def save_pipeline(path, pipeline: Pipeline, image_path: str | None = None) -> Path:
-    d = pipeline.to_dict()
+def save_pipeline(path, pipeline: Pipeline, image_path: str | None = None, extra: dict | None = None) -> Path:
+    """extra: ghi chú thêm vào file (vd. nguồn ảnh của lô), khi mở lại nằm trong info."""
+    d = {**pipeline.to_dict(), **{k: v for k, v in (extra or {}).items() if v}}
     if image_path:
         d["image"] = str(image_path)
     path = Path(path)
@@ -36,7 +37,7 @@ def load_pipeline(path) -> tuple[Pipeline, dict]:
     """Trả về (pipeline, info). info = các trường khác (image...)."""
     path = Path(path)
     try:
-        d = json.loads(path.read_text(encoding="utf-8"))
+        d = json.loads(path.read_text(encoding="utf-8-sig"))
     except json.JSONDecodeError as exc:
         raise ValueError(f"File JSON hỏng ở dòng {exc.lineno}, cột {exc.colno}: {exc.msg}") from None
     info = {k: v for k, v in d.items() if k not in ("format", "version", "name", "steps")}

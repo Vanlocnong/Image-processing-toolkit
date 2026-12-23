@@ -86,6 +86,7 @@ def test_save_failure_shows_message_not_crash(app, tmp_path, monkeypatch):
     w = viewer.MainWindow()
     w.load_pipeline_file(ROOT / "vision_toolkit" / "jobs" / "buoi12_do_luong.json")
     assert not w.save_pipeline_file(tmp_path / "khong_co" / "job.json")
+    monkeypatch.setattr(w, "_ask_image", lambda *a: "giu")     # buổi 15: đang mở ảnh khác thì viewer hỏi; ở đây trả lời thay
     w.load_tool_file(ROOT / "vision_toolkit" / "jobs" / "vidu_blob_parts.json")
     assert not w.save_tool_file(tmp_path / "khong_co" / "tool.json")
     assert len(shown) == 2

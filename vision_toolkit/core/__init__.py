@@ -4,3 +4,4 @@ from .tool import Graphic, ResultTool, Tool, ToolResult, draw_graphics, jsonable
 from .transform import Transform2D
 from .fixture import Fixture, FixtureError, pose_from_points, pose_from_result
 from .pipeline import FixtureStep, GaugeStep, Pipeline, PipelineResult, StepResult, ToolStep
+from .batch import BatchItem, BatchSummary, run_batch
