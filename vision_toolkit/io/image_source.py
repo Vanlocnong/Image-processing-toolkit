@@ -1,10 +1,87 @@
-"""Đọc ảnh từ file; sau mở rộng camera/ADB."""
+"""Nguồn ảnh: đọc ảnh từ file, chạy qua cả thư mục (buổi 15); sau này thêm camera.
+
+    load_gray(path)          một file → ảnh xám 2D
+    list_images(folder)      các file ảnh trong thư mục, theo thứ tự người đọc mong đợi (anh_2 trước anh_10)
+    ImageSource              giao diện chung "cho tôi ảnh kế tiếp": lặp ra từng Frame
+    FolderSource(folder)     ImageSource đọc từ thư mục
+
+Vì sao cần ImageSource thay vì truyền thẳng danh sách file: phần chạy hàng loạt (core/batch.py) chỉ biết "lặp qua Frame".
+Khi có camera, viết CameraSource trả Frame là dùng được ngay, không phải sửa phần chạy và phần ghi kết quả.
+"""
 from __future__ import annotations
 
+import re
+from abc import ABC, abstractmethod
+from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
 import numpy as np
+
+IMAGE_EXTS = {".png", ".bmp", ".tif", ".tiff", ".jpg", ".jpeg"}
+
+
+@dataclass
+class Frame:
+    """Một lần lấy ảnh. Lấy lỗi thì image = None và error nói lý do: nguồn KHÔNG ném lỗi, để một file hỏng
+    không làm dừng cả lô, nhưng cũng không bị bỏ qua im lặng."""
+    name: str
+    image: np.ndarray | None = None
+    path: Path | None = None
+    error: str = ""
+
+
+class ImageSource(ABC):
+    """Lặp ra từng Frame. `total` = số ảnh sẽ có (camera chạy liên tục thì None)."""
+
+    description: str = ""
+
+    @property
+    @abstractmethod
+    def total(self) -> int | None:
+        """Tổng số ảnh, None nếu không biết trước."""
+
+    @abstractmethod
+    def __iter__(self) -> Iterator[Frame]:
+        ...
+
+
+def natural_key(path: str | Path) -> list:
+    """Khóa sắp xếp coi cụm chữ số là số: anh_2 < anh_10. Sắp theo chữ thường thì "10" < "2" vì so từng ký tự."""
+    name = Path(path).name
+    return [(0, int(s), "") if s.isdecimal() else (1, 0, s.lower()) for s in re.split(r"(\d+)", name) if s] + [(2, 0, name)]
+
+
+def list_images(folder: str | Path) -> list[Path]:
+    """File ảnh nằm ngay trong thư mục (không vào thư mục con), theo thứ tự tự nhiên."""
+    return sorted((f for f in Path(folder).iterdir() if f.suffix.lower() in IMAGE_EXTS and f.is_file()),
+                  key=natural_key)
+
+
+class FolderSource(ImageSource):
+    """Danh sách file được chốt lúc tạo: ảnh chép thêm vào giữa chừng không làm đổi lô đang chạy.
+    Ảnh chỉ được đọc khi tới lượt (không nạp hết vào RAM)."""
+
+    def __init__(self, folder: str | Path):
+        self.folder = Path(folder)
+        if not self.folder.is_dir():
+            raise FileNotFoundError(f"Không tìm thấy thư mục: {self.folder}")
+        self.files = list_images(self.folder)
+        if not self.files:
+            raise ValueError(f"Thư mục không có ảnh ({', '.join(sorted(IMAGE_EXTS))}): {self.folder}")
+        self.description = str(self.folder.resolve())
+
+    @property
+    def total(self) -> int:
+        return len(self.files)
+
+    def __iter__(self) -> Iterator[Frame]:
+        for f in self.files:
+            try:
+                yield Frame(f.name, load_gray(f), f)
+            except (OSError, ValueError, TypeError, cv2.error) as exc:
+                yield Frame(f.name, None, f, f"Không đọc được ảnh: {exc}")
 
 
 def load_gray(path: str | Path) -> np.ndarray:

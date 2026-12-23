@@ -120,6 +120,10 @@ class GaugeTool(ResultTool):
         return (None if self.tol_minus is None else self.nominal - self.tol_minus,
                 None if self.tol_plus is None else self.nominal + self.tol_plus)
 
+    def unit_for(self, field: str | None) -> str:
+        """Đơn vị của số đo, biết trước khi chạy (đầu bảng tổng hợp cần cả khi không ảnh nào đo được)."""
+        return _unit_of(field) if self.mode == "value" else "°" if self.mode == "angle" else "px"
+
     def judge(self, x: float) -> bool:
         lo, hi = self.limits()
         return (lo is None or x >= lo - EPS) and (hi is None or x <= hi + EPS)
@@ -127,10 +131,9 @@ class GaugeTool(ResultTool):
     # --- đo ---------------------------------------------------------------------------------------
     def _process_results(self, results: list[ToolResult], field: str | None) -> ToolResult:
         self.check_sources(len(results), field)
-        unit, line = "px", []                       # line: đoạn kích thước vẽ trên ảnh
+        unit, line = self.unit_for(field), []       # line: đoạn kích thước vẽ trên ảnh
         if self.mode == "value":
             x = value_from_result(results[0], field)
-            unit = _unit_of(field)
             anchor = _anchor(results[0])
             line = [anchor] if anchor else []
         elif self.mode == "distance":
@@ -145,7 +148,6 @@ class GaugeTool(ResultTool):
         else:
             (q1, a1), (q2, a2) = (line_from_result(r) for r in results)
             x = line_angle_near(a1, a2, self.nominal)
-            unit = "°"
             # hai đoạn ngắn cùng gốc theo hướng hai đường: nhìn thấy độ mở của góc
             line = [_along(q1, a1, 90), q1, _along(q1, a1 + x, 90)]
 

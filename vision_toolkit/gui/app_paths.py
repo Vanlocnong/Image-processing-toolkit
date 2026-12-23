@@ -47,6 +47,13 @@ def user_jobs_dir() -> Path:
     return Path(docs or Path.home()) / APP_NAME / "jobs"
 
 
+def results_dir() -> Path:
+    """Nơi ghi kết quả chạy hàng loạt (buổi 15). Mã nguồn: output/ket_qua (git bỏ qua). Bản .exe: Documents."""
+    if not is_frozen():
+        return resource_root() / "output" / "ket_qua"
+    return user_jobs_dir().parent / "ket_qua"
+
+
 def open_jobs_dir() -> Path:
     """Thư mục hiện ra đầu tiên khi mở job: của người dùng nếu đã có file trong đó, không thì job mẫu."""
     d = user_jobs_dir()

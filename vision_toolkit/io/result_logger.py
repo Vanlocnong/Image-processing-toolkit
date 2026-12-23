@@ -1,1 +1,229 @@
-"""Xuất kết quả CSV/SQLite + ảnh overlay. (Giai đoạn 5)"""
+"""Ghi kết quả chạy hàng loạt ra CSV + ảnh overlay (buổi 15).
+
+Mỗi lần chạy là MỘT thư mục mới, không bao giờ ghi đè lần trước:
+
+    output/ket_qua/20261223_213000_tam_chi_tiet_do/
+        ket_qua.csv     bảng NGANG: mỗi ảnh một dòng, mỗi phép đo (Gauge) một cột        → người xem, lọc trong Excel
+        chi_tiet.csv    bảng DỌC: mỗi con số một dòng (ảnh, bước, đại lượng, giá trị)     → Pivot, pandas, tìm nguyên nhân
+        tong_hop.csv    mỗi phép đo một dòng: số ĐẠT, trung bình, σ, nhỏ nhất, lớn nhất
+        job.json        bản sao Pipeline đã dùng: sau này còn biết số đo sinh ra từ dung sai nào
+        overlay/        ảnh có vẽ kết quả (mặc định chỉ ảnh không ĐẠT)
+
+Ba nguyên tắc:
+    - Không đo được thì để TRỐNG, không ghi 0: số 0 sẽ lẫn vào trung bình mà không ai biết.
+    - Cột lấy từ danh sách bước của Pipeline, không lấy từ ảnh đầu tiên: ảnh đầu bị LỖI thì bảng vẫn đủ cột.
+    - Ghi xong mỗi ảnh là đẩy ra đĩa (flush): chương trình tắt đột ngột vẫn còn mọi ảnh đã chạy.
+"""
+from __future__ import annotations
+
+import csv
+import math
+import re
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from ..core.batch import BatchItem
+from ..core.pipeline import DAT, GaugeStep, Pipeline
+from ..core.tool import draw_graphics
+from .pipeline_file import save_pipeline
+
+
+@dataclass(frozen=True)
+class CsvStyle:
+    """Dấu ngăn cột + dấu thập phân. Excel đọc CSV theo cài đặt vùng của Windows, không theo nội dung file."""
+    label: str
+    delimiter: str
+    decimal: str
+
+
+CSV_STYLES = {
+    "quoc_te": CsvStyle("Quốc tế: cột ngăn bằng dấu phẩy, số 24.012", ",", "."),
+    "viet_nam": CsvStyle("Windows tiếng Việt: cột ngăn bằng dấu chấm phẩy, số 24,012", ";", ","),
+}
+OVERLAYS = {"khong_dat": "Chỉ ảnh không ĐẠT", "tat_ca": "Mọi ảnh", "khong": "Không lưu"}
+DIGITS = 6                            # số lẻ khi ghi: 1e-6 px, nhỏ hơn sai số đo hàng nghìn lần
+
+
+@dataclass
+class _Stats:
+    """Trung bình / σ cộng dồn (Welford): không phải nhớ mọi số đo, và không mất chữ số như cách Σx² − (Σx)²/n."""
+    n: int = 0
+    mean: float = 0.0
+    m2: float = 0.0
+    low: float = math.inf
+    high: float = -math.inf
+    passed: int = 0
+    failed: int = 0
+    missing: int = 0
+
+    def add(self, x: float) -> None:
+        self.n += 1
+        d = x - self.mean
+        self.mean += d / self.n
+        self.m2 += d * (x - self.mean)
+        self.low, self.high = min(self.low, x), max(self.high, x)
+
+    @property
+    def sigma(self) -> float | None:
+        return math.sqrt(self.m2 / (self.n - 1)) if self.n > 1 else None
+
+
+def new_run_dir(parent: str | Path, job_name: str, now: datetime | None = None) -> Path:
+    """Tạo thư mục mới cho lần chạy này. Hai lần chạy trong cùng một giây ⇒ thêm _2, _3..."""
+    safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", job_name).strip(" .") or "pipeline"
+    base = f"{now or datetime.now():%Y%m%d_%H%M%S}_{safe[:60]}"
+    for k in range(1, 1000):
+        d = Path(parent) / (base if k == 1 else f"{base}_{k}")
+        try:
+            d.mkdir(parents=True)           # exist_ok=False: đã có thì ném lỗi, nên không thể ghi đè
+            return d
+        except FileExistsError:
+            continue
+    raise FileExistsError(f"Không tạo được thư mục mới trong {parent}")
+
+
+@dataclass
+class ResultLogger:
+    """Dùng như file: `with ResultLogger(thu_muc, pipeline) as log: run_batch(pipeline, nguon, log.add)`.
+
+    folder   thư mục RỖNG hoặc chưa có (lấy từ new_run_dir)
+    source   ghi vào job.json: lô ảnh này lấy từ đâu
+    """
+    folder: Path
+    pipeline: Pipeline
+    style: str = "quoc_te"
+    overlays: str = "khong_dat"
+    source: str = ""
+    _stats: dict[str, _Stats] = field(default_factory=dict, init=False)
+
+    def __post_init__(self):
+        if self.style not in CSV_STYLES:
+            raise ValueError(f"Kiểu CSV {self.style!r} không có. Chọn: {list(CSV_STYLES)}")
+        if self.overlays not in OVERLAYS:
+            raise ValueError(f"Lựa chọn overlay {self.overlays!r} không có. Chọn: {list(OVERLAYS)}")
+        self.folder = Path(self.folder)
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self._csv_style = CSV_STYLES[self.style]
+        self._gauges = [s for s in self.pipeline.steps if isinstance(s, GaugeStep)]
+        self._stats = {g.name: _Stats() for g in self._gauges}
+        self._files = []
+        try:
+            save_pipeline(self.folder / "job.json", self.pipeline, extra={"image_source": self.source})
+            self._wide = self._open("ket_qua.csv", ["stt", "thoi_gian", "anh", "ket_luan", "ly_do", "ms"]
+                                    + [g.name for g in self._gauges])
+            self._long = self._open("chi_tiet.csv", ["stt", "anh", "buoc", "tool", "trang_thai", "dai_luong", "gia_tri",
+                                                     "don_vi", "gioi_han_duoi", "gioi_han_tren", "ghi_chu"])
+        except BaseException:
+            self._close_files()
+            raise
+
+    def __enter__(self) -> "ResultLogger":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        """Ghi tong_hop.csv cả khi dừng giữa chừng: phần đã chạy vẫn có giá trị."""
+        self._close_files()
+        self._write_summary()
+
+    # --- ghi -------------------------------------------------------------------------------------
+    def add(self, item: BatchItem, image: np.ndarray | None = None) -> None:
+        """Ghi một ảnh. Gọi trực tiếp từ run_batch(on_item=...)."""
+        steps = item.result.steps if item.result is not None else {}
+        cells = []
+        for g in self._gauges:
+            st, stats = steps.get(g.name), self._stats[g.name]
+            if st is None or not st.success:
+                stats.missing += 1
+                cells.append(None)
+                continue
+            x = st.result["measured"]
+            stats.add(x)
+            if st.result.passed:
+                stats.passed += 1
+            else:
+                stats.failed += 1
+            cells.append(x)
+        now = datetime.now().isoformat(sep=" ", timespec="seconds")
+        self._row(self._wide, [item.index, now, item.name, item.verdict, " | ".join(item.reasons),
+                               round(item.elapsed_ms, 1), *cells])
+        if item.result is None:
+            self._row(self._long, [item.index, item.name, "", "", item.verdict, "", None, "", None, None, item.error])
+        for name, st in steps.items():
+            head = [item.index, item.name, name, st.result.tool_name, st.status]
+            for quantity, value, unit, lo, hi in _quantities(st):
+                self._row(self._long, [*head, quantity, value, unit, lo, hi, st.result.message])
+        for f in self._files:
+            f.flush()
+        if image is not None and item.result is not None and (
+                self.overlays == "tat_ca" or (self.overlays == "khong_dat" and item.verdict != DAT)):
+            self._save_overlay(item, image)
+
+    def _save_overlay(self, item: BatchItem, image: np.ndarray) -> None:
+        """Tên có số thứ tự: a.png và a.bmp trong cùng thư mục không đè lên nhau."""
+        d = self.folder / "overlay"
+        d.mkdir(exist_ok=True)
+        ok, buf = cv2.imencode(".png", draw_graphics(image, item.result.graphics()))
+        if not ok:
+            raise OSError(f"Không mã hóa được overlay của {item.name}")
+        (d / f"{item.index:04d}_{Path(item.name).stem}.png").write_bytes(buf.tobytes())   # đường dẫn có dấu vẫn ghi được
+
+    def _write_summary(self) -> None:
+        with self._create("tong_hop.csv") as f:
+            w = self._writer(f)
+            self._row(w, ["phep_do", "don_vi", "danh_nghia", "gioi_han_duoi", "gioi_han_tren", "so_dat", "so_khong_dat",
+                          "khong_do_duoc", "trung_binh", "sigma", "nho_nhat", "lon_nhat"])
+            for g in self._gauges:
+                s, (lo, hi) = self._stats[g.name], g.tool.limits()
+                has = s.n > 0
+                self._row(w, [g.name, g.tool.unit_for(g.field), g.tool.nominal, lo, hi, s.passed, s.failed, s.missing,
+                              s.mean if has else None, s.sigma, s.low if has else None, s.high if has else None])
+
+    # --- file ------------------------------------------------------------------------------------
+    def _create(self, name: str):
+        # newline="": module csv tự viết \r\n; thiếu nó thì trên Windows cứ một dòng dữ liệu lại xen một dòng trống.
+        # utf-8-sig: 3 byte BOM ở đầu file, dấu hiệu để Excel đọc đúng tiếng Việt.
+        # "x": file đã có thì báo lỗi, không ghi đè.
+        return open(self.folder / name, "x", newline="", encoding="utf-8-sig")
+
+    def _writer(self, f):
+        return csv.writer(f, delimiter=self._csv_style.delimiter)
+
+    def _open(self, name: str, header: list[str]):
+        f = self._create(name)
+        self._files.append(f)
+        w = self._writer(f)
+        w.writerow(header)
+        f.flush()
+        return w
+
+    def _row(self, writer, values) -> None:
+        writer.writerow([self._cell(v) for v in values])
+
+    def _cell(self, v) -> str:
+        if v is None:
+            return ""
+        if isinstance(v, (float, np.floating)):
+            text = f"{v:.{DIGITS}f}".rstrip("0").rstrip(".")
+            return ("0" if text == "-0" else text).replace(".", self._csv_style.decimal)
+        return str(v)
+
+    def _close_files(self) -> None:
+        for f in self._files:
+            f.close()
+
+
+def _quantities(st) -> list[tuple]:
+    """(đại lượng, giá trị, đơn vị, giới hạn dưới, trên) của một bước. Bước lỗi vẫn có một dòng, giá trị trống."""
+    v = st.result.values
+    if not st.success:
+        return [("", None, "", None, None)]
+    if st.kind == "gauge":
+        return [("measured", v["measured"], v["unit"], v["lower"], v["upper"])]
+    rows = [(k, x, "", None, None) for k, x in v.items()
+            if isinstance(x, (int, float, np.number)) and not isinstance(x, bool) and math.isfinite(x)]
+    return rows or [("", None, "", None, None)]
+

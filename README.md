@@ -12,7 +12,7 @@ Bộ tool xử lý ảnh xám kiểu Cognex VisionPro, tự viết bằng Python
 
 Các tool được nối bằng Pipeline/Job cấu hình JSON, sau này có GUI vẽ ROI.
 
-**Trạng thái:** Giai đoạn 4 (Pipeline + Fixture + Gauge). Có lớp nền `ROI` (gồm `RotatedRectROI`), `Tool`, `HistogramTool`, `CaliperTool` (dò nhiều cạnh subpixel, đo bề rộng cặp cạnh, quét theo hướng bất kỳ), `LineFinderTool` và `CircleFinderTool` (N caliper + fit TLS / tròn hình học, RANSAC loại ngoại lai), `AnnulusROI`, `BlobTool` (ngưỡng Otsu/cố định, gán nhãn 4/8 lân cận, đo diện tích/trọng tâm/góc cứng hoặc mềm subpixel, lọc), `PatternMatchTool` (NCC bất biến độ sáng, đỉnh subpixel, nhiều kết quả, tìm cả góc xoay −180..180° với pyramid thô → tinh), viewer PySide6 (vẽ ROI chữ nhật/xoay/vành khuyên bằng chuột, train mẫu, chạy Tool, xem overlay, histogram + ngưỡng), bộ ảnh mẫu tổng hợp, ảnh thật công khai để kiểm chứng, công cụ kiểm tra môi trường `python -m vision_toolkit`, chuẩn hóa Tool + ROI (buổi 10), **Pipeline + Fixture** (buổi 11: ROI tự đi theo vật, fixture thô → tinh, lỗi định vị thì bỏ qua bước phụ thuộc), **Gauge** (buổi 12: đo khoảng cách / góc giữa các bước, so dung sai), **đóng gói thử thành .exe** (buổi 13: chạy trên Windows không cần Python), **sửa độ lệch Caliper** (buổi 14: fit đỉnh trên ln của gradient) và 395 test.
+**Trạng thái:** Giai đoạn 5 (đang làm: Logging + Job config). Có lớp nền `ROI` (gồm `RotatedRectROI`), `Tool`, `HistogramTool`, `CaliperTool` (dò nhiều cạnh subpixel, đo bề rộng cặp cạnh, quét theo hướng bất kỳ), `LineFinderTool` và `CircleFinderTool` (N caliper + fit TLS / tròn hình học, RANSAC loại ngoại lai), `AnnulusROI`, `BlobTool` (ngưỡng Otsu/cố định, gán nhãn 4/8 lân cận, đo diện tích/trọng tâm/góc cứng hoặc mềm subpixel, lọc), `PatternMatchTool` (NCC bất biến độ sáng, đỉnh subpixel, nhiều kết quả, tìm cả góc xoay −180..180° với pyramid thô → tinh), viewer PySide6 (vẽ ROI chữ nhật/xoay/vành khuyên bằng chuột, train mẫu, chạy Tool, xem overlay, histogram + ngưỡng), bộ ảnh mẫu tổng hợp, ảnh thật công khai để kiểm chứng, công cụ kiểm tra môi trường `python -m vision_toolkit`, chuẩn hóa Tool + ROI (buổi 10), **Pipeline + Fixture** (buổi 11: ROI tự đi theo vật, fixture thô → tinh, lỗi định vị thì bỏ qua bước phụ thuộc), **Gauge** (buổi 12: đo khoảng cách / góc giữa các bước, so dung sai), **đóng gói thử thành .exe** (buổi 13: chạy trên Windows không cần Python), **sửa độ lệch Caliper** (buổi 14: fit đỉnh trên ln của gradient), **chạy cả thư mục ảnh + ghi CSV** (buổi 15) và 435 test.
 
 ## Cài đặt (Windows, PowerShell)
 
@@ -41,6 +41,8 @@ python -m vision_toolkit.gui.viewer vision_toolkit\jobs\buoi11_tam_chi_tiet.json
 python -m vision_toolkit.gui.viewer vision_toolkit\jobs\buoi12_do_luong.json   # buổi 12: Pipeline có Gauge (dung sai)
 python scripts\validate_gauge.py     # buổi 12: độ lặp và độ tuyến tính của phép đo so với dung sai (~1 phút)
 python scripts\validate_subpixel.py  # buổi 14: hai cách fit đỉnh, theo độ nét, nhiễu, ảnh thật, rãnh, lỗ (dưới 1 phút)
+python -m vision_toolkit.run_folder vision_toolkit\jobs\buoi12_do_luong.json samples\plate   # buổi 15: chạy cả thư mục, CSV vào output\ket_qua
+python scripts\validate_batch.py     # buổi 15: lô 37 ảnh biết trước đáp án, chạy hai lần, so từng số (~1 phút)
 python dong_goi\build.py              # buổi 13: đóng gói viewer thành dist\VisionViewer\VisionViewer.exe (cài dong_goi\requirements-build.txt trước)
 python -m vision_toolkit               # "bác sĩ": Python/venv nào, nạp code từ đâu, thư viện, git, module bị che khuất
 ```
@@ -62,6 +64,8 @@ kiểm tra và những gì còn thiếu để phát hành: [docs/buoi13_dong_goi
   Chi tiết: [docs/buoi10_chuan_hoa_tool_roi.md](docs/buoi10_chuan_hoa_tool_roi.md).
 - **Transform2D**: phép dời + xoay (+ phóng đều) `p' = s·R(θ)·p + t`, có `inverse()` và ghép `A @ B`.
 - **Pipeline**: chuỗi bước chạy tuần tự, bước sau dùng kết quả bước trước (`core/pipeline.py`, buổi 11).
+- **Chạy cả thư mục**: `FolderSource` → `run_batch` → `ResultLogger`, mỗi lần chạy một thư mục CSV mới (buổi 15).
+  Chi tiết: [docs/buoi15_chay_thu_muc_csv.md](docs/buoi15_chay_thu_muc_csv.md).
 - **Fixture**: hệ tọa độ bám theo vật, `T = pose_now @ pose_train⁻¹`, ROI chạy = `roi_train.transformed(T)`
   (`core/fixture.py`). Chi tiết + kết quả kiểm chứng: [docs/buoi11_pipeline_fixture.md](docs/buoi11_pipeline_fixture.md).
 - **Gauge**: đo từ kết quả các bước trước (số có sẵn, điểm–điểm, điểm–đường, góc) rồi so dung sai. Không có số đo thì không

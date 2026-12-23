@@ -15,13 +15,14 @@ import os
 import platform
 import sys
 import tempfile
+import time
 import traceback
 from pathlib import Path
 
 from .. import __version__
+from ..core.pipeline import DAT, KHONG_DAT, LOI
 from . import app_paths
 
-DAT, KHONG_DAT, LOI = "ĐẠT", "KHÔNG ĐẠT", "LỖI"
 EXPECTED = {     # kết luận đúng của job buổi 12 trên từng ảnh (docs/buoi12_gauge.md, mục 4)
     "train": DAT, "lech_1_doi": DAT, "lech_2_xoay_nho": DAT, "lech_3_xoay_am": DAT, "lech_4_xoay_lon": DAT,
     "lech_5_nguoc": DAT, "lech_6_xoay_lech": DAT,
@@ -108,9 +109,6 @@ def run(report_path: str | Path, screenshot: str | Path | None = None) -> int:
     app.processEvents()
     root = app_paths.resource_root()
 
-    def verdict(res):
-        return DAT if res.passed else KHONG_DAT if res.success else LOI
-
     def open_job():
         assert win.load_pipeline_file(app_paths.bundled_jobs_dir() / "buoi12_do_luong.json"), "không mở được job"
         assert win.image is not None, "không mở được ảnh train ghi trong job"
@@ -120,8 +118,8 @@ def run(report_path: str | Path, screenshot: str | Path | None = None) -> int:
         assert win.open_image(root / "samples" / "plate" / f"{stem}.png")
         res = win.pipeline_result
         _numbers(res.to_dict()["steps"], f"plate.{stem}", numbers)
-        assert verdict(res) == EXPECTED[stem], f"ra {verdict(res)}, đúng phải là {EXPECTED[stem]}"
-        return verdict(res)
+        assert res.verdict == EXPECTED[stem], f"ra {res.verdict}, đúng phải là {EXPECTED[stem]}"
+        return res.verdict
 
     def tool_job(stem):
         fresh = MainWindow()                # cửa sổ mới: thử cả việc tự mở ảnh theo đường dẫn tương đối
@@ -134,6 +132,23 @@ def run(report_path: str | Path, screenshot: str | Path | None = None) -> int:
             return r.tool_name
         finally:
             fresh.close()
+
+    def batch_folder():
+        """Chạy cả thư mục qua đúng cửa sổ + luồng phụ, đọc lại CSV: cùng kết luận với khi mở từng ảnh."""
+        import csv
+        dlg = win.open_batch_dialog()
+        dlg.folder_edit.setText(str(root / "samples" / "plate"))
+        dlg.style_combo.setCurrentIndex(dlg.style_combo.findData("quoc_te"))
+        assert dlg.start(), dlg.status.text()
+        while dlg.running:
+            app.processEvents()
+            time.sleep(0.01)
+        assert dlg.summary is not None, dlg.status.text()
+        with open(dlg.run_dir / "ket_qua.csv", encoding="utf-8-sig", newline="") as f:
+            got = {Path(r["anh"]).stem: r["ket_luan"] for r in csv.DictReader(f)}
+        dlg.close()
+        assert got == EXPECTED, f"kết luận trong CSV sai: {got}"
+        return dlg.summary.text()
 
     def save_unicode():
         with tempfile.TemporaryDirectory() as d:
@@ -162,6 +177,7 @@ def run(report_path: str | Path, screenshot: str | Path | None = None) -> int:
         check("mở job mẫu + ảnh train", open_job)
         for stem in EXPECTED:
             check(f"ảnh {stem}", lambda s=stem: plate(s))
+        check("chạy cả thư mục, ghi CSV", batch_folder)
         for stem in TOOL_JOBS:
             check(f"tool {stem}", lambda s=stem: tool_job(s))
         check("đường dẫn có dấu tiếng Việt", save_unicode)
