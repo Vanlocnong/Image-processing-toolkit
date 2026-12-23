@@ -142,6 +142,7 @@ python -m vision_toolkit.gui.viewer samples\images\bar_slanted.png
 | Chạy | F5 / nút Run. Mặc định tự chạy lại mỗi khi sửa ROI hoặc tham số |
 | Lưu / mở Tool + ROI | File → Lưu Tool + ROI… (Ctrl+S) / Mở Tool + ROI… (Ctrl+Shift+O): file JSON trong `vision_toolkit/jobs/` (có 3 file mẫu `vidu_*.json`) |
 | Pipeline (buổi 11) | Pipeline → Mở Pipeline… (Ctrl+Shift+P), chạy F6. Khung trái: từng bước + OK / KHÔNG ĐẠT / LỖI / BỎ QUA; bấm một dòng để xem chi tiết. ROI đã dời vẽ xanh lơ, trục Fixture đỏ (x) / lục (y) |
+| Nhãn chữ trên ảnh | Phím **L** hoặc Xem ▸ Nhãn chữ trên ảnh: Gọn / Đầy đủ / Tắt. Vạch lục = đạt, đỏ = không đạt, xám = chưa so dung sai. Bấm một dòng trong bảng Pipeline để làm nổi nhãn của bước đó |
 | Sửa dung sai (buổi 12) | bấm đúp dòng Gauge trong bảng Pipeline, hoặc nút Dung sai…; Pipeline chạy lại ngay. Muốn giữ: Pipeline → Lưu Pipeline… |
 | Duyệt cả thư mục ảnh | PgDown / PgUp: ảnh kế tiếp / trước cùng thư mục; Pipeline (hoặc Tool) tự chạy lại |
 

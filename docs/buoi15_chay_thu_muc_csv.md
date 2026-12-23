@@ -124,3 +124,26 @@ Không cần viewer:
 python -m vision_toolkit.run_folder vision_toolkit\jobs\buoi12_do_luong.json samples\plate              # thêm --excel-vn nếu cần
 echo $LASTEXITCODE                               # 0 = mọi ảnh ĐẠT, 1 = có ảnh không ĐẠT hoặc LỖI, 2 = không chạy được
 ```
+
+## 10. Bổ sung: chữ trên ảnh không còn chồng nhau
+
+![Trước và sau](images/nhan_truoc_sau.png)
+
+**Nguyên nhân.** Mỗi nét vẽ ghi chữ ngay tại điểm đầu của nó và không biết các chữ khác. Quanh một lỗ tròn có tới ba dòng
+(tên bước, tâm, bán kính) cùng dồn về tâm lỗ. Phóng to không giúp được, vì chữ có cỡ cố định theo màn hình.
+
+**Cách sửa.**
+- *Gộp:* mỗi bước chỉ có một nhãn chính: tên bước + số chính. Gauge mode `value` chấm chính con số đó nên gộp vào nhãn của
+  bước nguồn, thể hiện bằng vạch lục (đạt) hoặc đỏ (không đạt, kèm giới hạn).
+- *Đặt chỗ:* `gui/label_layout.py` thử khoảng 100 vị trí quanh hình, loại mọi vị trí đè nhãn khác, rồi chọn chỗ gần và ít che
+  nét vẽ nhất. Nhãn ở xa thì có đường dẫn về hình. Hết chỗ thì ẩn bớt và báo số nhãn bị ẩn ở góc dưới trái.
+- *Chữ:* Segoe UI 10 pt, chữ trắng trên nền tối, đọc được trên cả vùng sáng và vùng tối.
+- *Bước lỗi không có chỗ trên ảnh* (vd. không thấy mẫu F) được báo ở góc trên trái, chỉ nêu nguyên nhân gốc.
+
+**Đánh đổi.** Đặt nhãn tối ưu tuyệt đối là bài toán NP-khó. Cách tham lam ở đây nhanh (thêm khoảng 15 ms mỗi lần vẽ) và bảo
+đảm không chồng chữ, nhưng nhãn vẫn có thể che một phần nét vẽ khi ảnh quá chật. Khi đó bấm **L** để đổi kiểu nhãn.
+
+| Thao tác | Kết quả |
+|---|---|
+| Phím **L** (hoặc Xem ▸ Nhãn chữ trên ảnh) | Gọn, Đầy đủ (thêm tâm, vị trí cạnh, Gauge nào đạt), Tắt |
+| Bấm một dòng trong bảng Pipeline | Nhãn của bước đó có viền trắng và hiện đủ chi tiết |
