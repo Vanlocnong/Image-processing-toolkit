@@ -1,0 +1,23 @@
+{
+  "format": "vision_toolkit.tool",
+  "version": 1,
+  "tool": {
+    "tool": "MtfSfr",
+    "params": {
+      "freq": 0.25,
+      "window": "tukey",
+      "edge_order": 1,
+      "oversample": 4,
+      "min_contrast": 20.0,
+      "pixel_um": null
+    }
+  },
+  "roi": {
+    "type": "RectROI",
+    "x": 120.0,
+    "y": 80.0,
+    "width": 80.0,
+    "height": 80.0
+  },
+  "image": "samples/images/edge_slanted.png"
+}

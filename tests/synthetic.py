@@ -104,6 +104,17 @@ def make_slanted_edge(angle_deg: float, offset=0.0, center=None, **kw) -> np.nda
     return make_slanted_bars([(offset, 1e6)], angle_deg, center, **kw)
 
 
+def slanted_edge_mtf(freqs, blur: float, angle_deg: float, ss: int = SS) -> np.ndarray:
+    """MTF THẬT (theo pháp tuyến) của ảnh do make_slanted_edge vẽ ra, để đối chiếu với tool MTF (buổi 17).
+
+    Mỗi phép làm mờ là một thừa số: PSF Gauss × pixel vuông chiếu lên pháp tuyến. Pixel ở đây là trung bình của ss×ss
+    pixel con, và cạnh có dốc rộng 1/ss px, nên dùng đúng công thức rời rạc thay cho sinc lý tưởng (khác nhau < 1 %).
+    """
+    f, t = np.asarray(freqs, np.float64), np.deg2rad(angle_deg)
+    box = lambda c: np.sinc(f * c) / np.sinc(f * c / ss)
+    return np.exp(-2 * (np.pi * blur * f) ** 2) * box(np.cos(t)) * box(np.sin(t)) * np.sinc(f / ss)
+
+
 def _finish_2d(light: np.ndarray, noise: float, seed: int, dtype) -> np.ndarray:
     img = DARK + (LIGHT - DARK) * light
     if noise > 0:

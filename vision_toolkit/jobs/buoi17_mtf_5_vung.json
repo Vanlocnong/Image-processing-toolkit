@@ -1,0 +1,248 @@
+{
+  "format": "vision_toolkit.pipeline",
+  "version": 2,
+  "name": "mtf_5_vung",
+  "steps": [
+    {
+      "type": "tool",
+      "name": "mtf_giua",
+      "tool": {
+        "tool": "MtfSfr",
+        "params": {
+          "freq": 0.25,
+          "window": "tukey",
+          "edge_order": 1,
+          "oversample": 4,
+          "min_contrast": 20.0,
+          "pixel_um": null
+        }
+      },
+      "roi": {
+        "type": "RectROI",
+        "x": 326.0,
+        "y": 268.0,
+        "width": 48.0,
+        "height": 64.0
+      },
+      "fixture": null
+    },
+    {
+      "type": "tool",
+      "name": "mtf_tren_trai",
+      "tool": {
+        "tool": "MtfSfr",
+        "params": {
+          "freq": 0.25,
+          "window": "tukey",
+          "edge_order": 1,
+          "oversample": 4,
+          "min_contrast": 20.0,
+          "pixel_um": null
+        }
+      },
+      "roi": {
+        "type": "RectROI",
+        "x": 36.0,
+        "y": 68.0,
+        "width": 48.0,
+        "height": 64.0
+      },
+      "fixture": null
+    },
+    {
+      "type": "tool",
+      "name": "mtf_tren_phai",
+      "tool": {
+        "tool": "MtfSfr",
+        "params": {
+          "freq": 0.25,
+          "window": "tukey",
+          "edge_order": 1,
+          "oversample": 4,
+          "min_contrast": 20.0,
+          "pixel_um": null
+        }
+      },
+      "roi": {
+        "type": "RectROI",
+        "x": 616.0,
+        "y": 68.0,
+        "width": 48.0,
+        "height": 64.0
+      },
+      "fixture": null
+    },
+    {
+      "type": "tool",
+      "name": "mtf_duoi_trai",
+      "tool": {
+        "tool": "MtfSfr",
+        "params": {
+          "freq": 0.25,
+          "window": "tukey",
+          "edge_order": 1,
+          "oversample": 4,
+          "min_contrast": 20.0,
+          "pixel_um": null
+        }
+      },
+      "roi": {
+        "type": "RectROI",
+        "x": 36.0,
+        "y": 468.0,
+        "width": 48.0,
+        "height": 64.0
+      },
+      "fixture": null
+    },
+    {
+      "type": "tool",
+      "name": "mtf_duoi_phai",
+      "tool": {
+        "tool": "MtfSfr",
+        "params": {
+          "freq": 0.25,
+          "window": "tukey",
+          "edge_order": 1,
+          "oversample": 4,
+          "min_contrast": 20.0,
+          "pixel_um": null
+        }
+      },
+      "roi": {
+        "type": "RectROI",
+        "x": 616.0,
+        "y": 468.0,
+        "width": 48.0,
+        "height": 64.0
+      },
+      "fixture": null
+    },
+    {
+      "type": "tool",
+      "name": "mtf_giua_canh_tren",
+      "tool": {
+        "tool": "MtfSfr",
+        "params": {
+          "freq": 0.25,
+          "window": "tukey",
+          "edge_order": 1,
+          "oversample": 4,
+          "min_contrast": 20.0,
+          "pixel_um": null
+        }
+      },
+      "roi": {
+        "type": "RectROI",
+        "x": 368.0,
+        "y": 226.0,
+        "width": 64.0,
+        "height": 48.0
+      },
+      "fixture": null
+    },
+    {
+      "type": "gauge",
+      "name": "g_giua",
+      "tool": {
+        "tool": "Gauge",
+        "params": {
+          "mode": "value",
+          "nominal": 0.18,
+          "tol_minus": 0.0,
+          "tol_plus": null
+        }
+      },
+      "sources": [
+        "mtf_giua"
+      ],
+      "field": "mtf50"
+    },
+    {
+      "type": "gauge",
+      "name": "g_tren_trai",
+      "tool": {
+        "tool": "Gauge",
+        "params": {
+          "mode": "value",
+          "nominal": 0.14,
+          "tol_minus": 0.0,
+          "tol_plus": null
+        }
+      },
+      "sources": [
+        "mtf_tren_trai"
+      ],
+      "field": "mtf50"
+    },
+    {
+      "type": "gauge",
+      "name": "g_tren_phai",
+      "tool": {
+        "tool": "Gauge",
+        "params": {
+          "mode": "value",
+          "nominal": 0.14,
+          "tol_minus": 0.0,
+          "tol_plus": null
+        }
+      },
+      "sources": [
+        "mtf_tren_phai"
+      ],
+      "field": "mtf50"
+    },
+    {
+      "type": "gauge",
+      "name": "g_duoi_trai",
+      "tool": {
+        "tool": "Gauge",
+        "params": {
+          "mode": "value",
+          "nominal": 0.14,
+          "tol_minus": 0.0,
+          "tol_plus": null
+        }
+      },
+      "sources": [
+        "mtf_duoi_trai"
+      ],
+      "field": "mtf50"
+    },
+    {
+      "type": "gauge",
+      "name": "g_duoi_phai",
+      "tool": {
+        "tool": "Gauge",
+        "params": {
+          "mode": "value",
+          "nominal": 0.14,
+          "tol_minus": 0.0,
+          "tol_plus": null
+        }
+      },
+      "sources": [
+        "mtf_duoi_phai"
+      ],
+      "field": "mtf50"
+    },
+    {
+      "type": "gauge",
+      "name": "g_giua_canh_tren",
+      "tool": {
+        "tool": "Gauge",
+        "params": {
+          "mode": "value",
+          "nominal": 0.18,
+          "tol_minus": 0.0,
+          "tol_plus": null
+        }
+      },
+      "sources": [
+        "mtf_giua_canh_tren"
+      ],
+      "field": "mtf50"
+    }
+  ],
+  "image": "samples/sfr/tot.png"
+}

@@ -29,7 +29,7 @@ EXPECTED = {     # kết luận đúng của job buổi 12 trên từng ảnh (d
     "loi_lo_khoan_lech": KHONG_DAT, "loi_lo_nho": KHONG_DAT, "loi_ranh_27": KHONG_DAT, "loi_vet_ban": KHONG_DAT,
     "loi_mat_dau_F": LOI,
 }
-TOOL_JOBS = ("vidu_blob_parts", "vidu_caliper_bar_slanted", "vidu_circlefinder_circle_defect")
+TOOL_JOBS = ("vidu_blob_parts", "vidu_caliper_bar_slanted", "vidu_circlefinder_circle_defect", "vidu_mtf_edge_slanted")
 
 
 def _numbers(value, prefix: str, out: dict) -> None:
@@ -203,7 +203,7 @@ def run(report_path: str | Path, screenshot: str | Path | None = None) -> int:
 
 
 def _bundled(root: Path) -> str:
-    n = {d: len(list((root / "samples" / d).glob("*.png"))) for d in ("images", "plate", "public")}
+    n = {d: len(list((root / "samples" / d).glob("*.png"))) for d in ("images", "plate", "public", "sfr")}
     assert all(n.values()), f"thiếu ảnh mẫu: {n}"
     assert app_icon_path().is_file(), "thiếu icon"
     return str(n)

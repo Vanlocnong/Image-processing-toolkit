@@ -1,0 +1,73 @@
+{
+  "note": "Số tự đặt để minh họa. mtf50 tính bằng công thức: Gauss × sinc pixel.",
+  "tilt_deg": 5.0,
+  "noise_sigma": 2.0,
+  "images": {
+    "tot": {
+      "giua": {
+        "blur_sigma": 0.8,
+        "mtf50": 0.2201
+      },
+      "tren_trai": {
+        "blur_sigma": 1.1,
+        "mtf50": 0.1647
+      },
+      "tren_phai": {
+        "blur_sigma": 1.1,
+        "mtf50": 0.1647
+      },
+      "duoi_trai": {
+        "blur_sigma": 1.1,
+        "mtf50": 0.1647
+      },
+      "duoi_phai": {
+        "blur_sigma": 1.1,
+        "mtf50": 0.1647
+      }
+    },
+    "loi_lech_ong_kinh": {
+      "giua": {
+        "blur_sigma": 0.9,
+        "mtf50": 0.1982
+      },
+      "tren_trai": {
+        "blur_sigma": 0.9,
+        "mtf50": 0.1982
+      },
+      "tren_phai": {
+        "blur_sigma": 1.9,
+        "mtf50": 0.0975
+      },
+      "duoi_trai": {
+        "blur_sigma": 0.9,
+        "mtf50": 0.1982
+      },
+      "duoi_phai": {
+        "blur_sigma": 1.9,
+        "mtf50": 0.0975
+      }
+    },
+    "loi_mat_net": {
+      "giua": {
+        "blur_sigma": 1.8,
+        "mtf50": 0.1028
+      },
+      "tren_trai": {
+        "blur_sigma": 2.2,
+        "mtf50": 0.0845
+      },
+      "tren_phai": {
+        "blur_sigma": 2.2,
+        "mtf50": 0.0845
+      },
+      "duoi_trai": {
+        "blur_sigma": 2.2,
+        "mtf50": 0.0845
+      },
+      "duoi_phai": {
+        "blur_sigma": 2.2,
+        "mtf50": 0.0845
+      }
+    }
+  }
+}

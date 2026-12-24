@@ -604,3 +604,30 @@ def test_batch_dialog_reports_problems(win, app, batch, monkeypatch, tmp_path):
 
 def test_batch_needs_pipeline(win):
     assert win.open_batch_dialog() is None
+
+
+# --- MTF/SFR (buổi 17) ---
+
+def test_mtf_job_shows_sfr_curve_table_and_label(win, app):
+    assert win.load_tool_file(_jobs() / "vidu_mtf_edge_slanted.json")
+    r = win.last_result
+    assert r.success and r["mtf50"] == pytest.approx(0.180, abs=0.01)
+    assert win.plot.sfr is r.values and win.plot.hist is None and win.plot.profile is None
+    win.plot.grab()                                             # vẽ thật, không được ném lỗi
+    assert win.table.item(0, 0).text() == "MTF50" and "cy/px" in win.table.item(0, 1).text()
+    win.form.set_value("pixel_um", 2.0)
+    win.run_tool()
+    assert any("lp/mm" in win.table.item(i, 1).text() for i in range(win.table.rowCount()))
+    win.tool_combo.setCurrentText("Histogram")                  # đổi tool: đồ thị cũ không được ở lại
+    win.run_tool()
+    assert win.plot.sfr is None
+
+
+def test_mtf_pipeline_on_sample_chart(win, app):
+    from vision_toolkit.gui.viewer import SFR_DIR
+    assert win.load_pipeline_file(_jobs() / "buoi17_mtf_5_vung.json")
+    assert win.path.name == "tot.png" and win.pipeline_result.verdict == "ĐẠT"
+    win.open_image(SFR_DIR / "loi_lech_ong_kinh.png")
+    assert win.pipeline_result.verdict == "KHÔNG ĐẠT"
+    win.pipe_table.selectRow(2)
+    assert win.plot.sfr is not None

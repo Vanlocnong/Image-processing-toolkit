@@ -199,6 +199,10 @@ def _unit_of(field: str) -> str:
         return "°"
     if last == "area":
         return "px²"
+    if last == "mtf50":
+        return "cy/px"
+    if last == "mtf50_lpmm":
+        return "lp/mm"
     return "px" if last in ("width", "r", "rms", "max_residual", "major", "minor", "perimeter", "dx", "dy") else ""
 
 
@@ -209,4 +213,4 @@ def _anchor(r: ToolResult) -> tuple[float, float] | None:
     e = r.values.get("edges")
     if e:
         return sum(p["x"] for p in e) / len(e), sum(p["y"] for p in e) / len(e)
-    return None
+    return r.points[0] if r.points else None      # MTF: giữa đoạn cạnh đã đo

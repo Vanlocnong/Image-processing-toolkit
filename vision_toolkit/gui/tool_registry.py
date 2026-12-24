@@ -17,6 +17,7 @@ from ..tools.blob import BlobTool
 from ..tools.circle_line_fit import CircleFinderTool, LineFinderTool
 from ..tools.gauge import GaugeTool
 from ..tools.histogram import HistogramTool
+from ..tools.mtf_sfr import MtfSfrTool
 from ..tools.pattern_match import PatternMatchTool
 
 
@@ -224,8 +225,40 @@ PATTERN_MATCH = ToolSpec(
                 "\"Train mẫu từ ROI\". 2) Vẽ ROI vùng tìm (mẫu phải nằm trọn trong đó) hoặc xóa ROI để tìm cả ảnh.",
 )
 
+
+# --- MTF/SFR (buổi 17) ---
+
+def _mtf_table(r: ToolResult):
+    v = r.values
+    rows = [["MTF50", f"{_f(v['mtf50'], '.4f')} cy/px"]]
+    if v["mtf50_lpmm"] is not None:
+        rows.append(["MTF50 trên cảm biến", f"{v['mtf50_lpmm']:.1f} lp/mm"])
+    rows += [[f"MTF tại {v['at_freq']:g} cy/px", f"{v['mtf_f']:.4f}"],
+             ["MTF tại Nyquist (0.5)", f"{v['mtf_nyquist']:.4f}"],
+             ["SFR lớn nhất", f"{v['sfr_max']:.3f}"],
+             ["góc nghiêng cạnh", f"{v['tilt_deg']:+.3f}°"], ["tương phản", f"{v['contrast']:.1f}"]]
+    return ["đại lượng", "giá trị"], rows
+
+
+def _mtf_summary(r: ToolResult) -> str:
+    v = r.values
+    if "mtf50" not in v:
+        return ""
+    return (f"MTF50 = {_f(v['mtf50'])} cy/px   ·   MTF({v['at_freq']:g}) = {v['mtf_f']:.3f}   ·   "
+            f"nghiêng {v['tilt_deg']:+.2f}°")
+
+
+MTF_SFR = ToolSpec(
+    tool_cls=MtfSfrTool,
+    roi_kinds=("rect", "rotated"),
+    table=_mtf_table,
+    summary=_mtf_summary,
+    description="Đo độ nét từ MỘT cạnh nghiêng 3–10°. Kéo ROI ôm cạnh, mỗi bên ít nhất 15 px nền phẳng, "
+                "không để góc của ô vuông lọt vào. Đồ thị dưới: đường SFR.",
+)
+
 TOOLS: dict[str, ToolSpec] = {s.name: s for s in (CALIPER, LINE_FINDER, CIRCLE_FINDER, BLOB, HISTOGRAM,
-                                                  PATTERN_MATCH)}
+                                                  PATTERN_MATCH, MTF_SFR)}
 
 
 # --- Gauge (buổi 12): chỉ chạy trong Pipeline (đo từ kết quả bước khác) nên KHÔNG nằm trong ô chọn Tool ---
