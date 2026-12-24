@@ -9,7 +9,7 @@ from vision_toolkit.core import (AnnulusROI, CircleROI, Param, PolygonROI, RectR
                                  jsonable)
 from vision_toolkit.io.tool_file import load_tool, save_tool, tool_from_dict, tool_to_dict
 from vision_toolkit.tools import (BlobTool, CaliperTool, CircleFinderTool, HistogramTool, LineFinderTool,
-                                  PatternMatchTool)
+                                  MtfSfrTool, PatternMatchTool)
 
 TPL = (np.arange(20 * 16).reshape(16, 20) % 251).astype(np.uint8)
 
@@ -18,7 +18,7 @@ def make(cls, **kw):
     return cls(template=TPL, **kw) if cls is PatternMatchTool else cls(**kw)
 
 
-ALL = [CaliperTool, BlobTool, HistogramTool, LineFinderTool, CircleFinderTool, PatternMatchTool]
+ALL = [CaliperTool, BlobTool, HistogramTool, LineFinderTool, CircleFinderTool, PatternMatchTool, MtfSfrTool]
 
 
 # --- Param ---------------------------------------------------------------------------------------

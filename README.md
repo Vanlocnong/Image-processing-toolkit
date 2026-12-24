@@ -2,17 +2,18 @@
 
 Bộ tool xử lý ảnh xám kiểu Cognex VisionPro, tự viết bằng Python + OpenCV + NumPy.
 
-**Mục tiêu:** một phần mềm vision dùng được cho 3 loại job:
+**Mục tiêu:** một phần mềm vision dùng được cho 4 loại job:
 
 | Job | Tool |
 |---|---|
 | Định vị | Pattern Match → Fixture (hệ tọa độ bám vật) |
 | Đo lường | Caliper, Line/Circle fit, Gauge, Calibration pixel → mm |
+| Độ nét ảnh | MTF/SFR từ cạnh nghiêng |
 | Ngoại quan | Blob, Histogram, so với mẫu chuẩn |
 
 Các tool được nối bằng Pipeline/Job cấu hình JSON, sau này có GUI vẽ ROI.
 
-**Trạng thái:** Giai đoạn 5 (đang làm: Logging + Job config). Có lớp nền `ROI` (gồm `RotatedRectROI`), `Tool`, `HistogramTool`, `CaliperTool` (dò nhiều cạnh subpixel, đo bề rộng cặp cạnh, quét theo hướng bất kỳ), `LineFinderTool` và `CircleFinderTool` (N caliper + fit TLS / tròn hình học, RANSAC loại ngoại lai), `AnnulusROI`, `BlobTool` (ngưỡng Otsu/cố định, gán nhãn 4/8 lân cận, đo diện tích/trọng tâm/góc cứng hoặc mềm subpixel, lọc), `PatternMatchTool` (NCC bất biến độ sáng, đỉnh subpixel, nhiều kết quả, tìm cả góc xoay −180..180° với pyramid thô → tinh), viewer PySide6 (vẽ ROI chữ nhật/xoay/vành khuyên bằng chuột, train mẫu, chạy Tool, xem overlay, histogram + ngưỡng), bộ ảnh mẫu tổng hợp, ảnh thật công khai để kiểm chứng, công cụ kiểm tra môi trường `python -m vision_toolkit`, chuẩn hóa Tool + ROI (buổi 10), **Pipeline + Fixture** (buổi 11: ROI tự đi theo vật, fixture thô → tinh, lỗi định vị thì bỏ qua bước phụ thuộc), **Gauge** (buổi 12: đo khoảng cách / góc giữa các bước, so dung sai), **đóng gói thử thành .exe** (buổi 13: chạy trên Windows không cần Python), **sửa độ lệch Caliper** (buổi 14: fit đỉnh trên ln của gradient), **chạy cả thư mục ảnh + ghi CSV** (buổi 15), **bù sai số bán kính** (buổi 16) và 479 test.
+**Trạng thái:** Giai đoạn 6 (MTF/SFR, buổi 17); Giai đoạn 5 còn phần Job config. Có lớp nền `ROI` (gồm `RotatedRectROI`), `Tool`, `HistogramTool`, `CaliperTool` (dò nhiều cạnh subpixel, đo bề rộng cặp cạnh, quét theo hướng bất kỳ), `LineFinderTool` và `CircleFinderTool` (N caliper + fit TLS / tròn hình học, RANSAC loại ngoại lai), `AnnulusROI`, `BlobTool` (ngưỡng Otsu/cố định, gán nhãn 4/8 lân cận, đo diện tích/trọng tâm/góc cứng hoặc mềm subpixel, lọc), `PatternMatchTool` (NCC bất biến độ sáng, đỉnh subpixel, nhiều kết quả, tìm cả góc xoay −180..180° với pyramid thô → tinh), viewer PySide6 (vẽ ROI chữ nhật/xoay/vành khuyên bằng chuột, train mẫu, chạy Tool, xem overlay, histogram + ngưỡng), bộ ảnh mẫu tổng hợp, ảnh thật công khai để kiểm chứng, công cụ kiểm tra môi trường `python -m vision_toolkit`, chuẩn hóa Tool + ROI (buổi 10), **Pipeline + Fixture** (buổi 11: ROI tự đi theo vật, fixture thô → tinh, lỗi định vị thì bỏ qua bước phụ thuộc), **Gauge** (buổi 12: đo khoảng cách / góc giữa các bước, so dung sai), **đóng gói thử thành .exe** (buổi 13: chạy trên Windows không cần Python), **sửa độ lệch Caliper** (buổi 14: fit đỉnh trên ln của gradient), **chạy cả thư mục ảnh + ghi CSV** (buổi 15), **bù sai số bán kính** (buổi 16) và 479 test.
 
 ## Cài đặt (Windows, PowerShell)
 
@@ -43,6 +44,8 @@ python scripts\validate_gauge.py     # buổi 12: độ lặp và độ tuyến 
 python scripts\validate_subpixel.py  # buổi 14: hai cách fit đỉnh, theo độ nét, nhiễu, ảnh thật, rãnh, lỗ (dưới 1 phút)
 python -m vision_toolkit.run_folder vision_toolkit\jobs\buoi12_do_luong.json samples\plate   # buổi 15: chạy cả thư mục, CSV vào output\ket_qua
 python scripts\validate_batch.py     # buổi 15: lô 37 ảnh biết trước đáp án, chạy hai lần, so từng số (~1 phút)
+python samples\generate_sfr.py        # buổi 17: chart 5 ô vuông nghiêng (tốt, lệch ống kính, mất nét) + job đo MTF50 từng vùng
+python scripts\validate_mtf.py        # buổi 17: MTF/SFR so với công thức, nhiễu, điều kiện chụp sai, ảnh thật (dưới 1 phút)
 python dong_goi\build.py              # buổi 13: đóng gói viewer thành dist\VisionViewer\VisionViewer.exe (cài dong_goi\requirements-build.txt trước)
 python -m vision_toolkit               # "bác sĩ": Python/venv nào, nạp code từ đâu, thư viện, git, module bị che khuất
 ```
@@ -68,6 +71,8 @@ kiểm tra và những gì còn thiếu để phát hành: [docs/buoi13_dong_goi
   Chi tiết: [docs/buoi15_chay_thu_muc_csv.md](docs/buoi15_chay_thu_muc_csv.md).
 - **Bù bán kính (buổi 16):** CircleFinder tự bù phần đo hụt do cung cong và do ảnh mờ (tham số **Bù bán kính**); lỗ r = 22 px từ lệch
   −0.073 xuống +0.002 px trên ảnh giả lập. Chi tiết: [docs/buoi16_bu_ban_kinh.md](docs/buoi16_bu_ban_kinh.md).
+- **MTF/SFR (buổi 17):** `MtfSfrTool` đo độ nét từ cạnh nghiêng 3–10° (nguyên lý e-SFR của ISO 12233): MTF50, MTF tại tần số tùy chọn, cả đường SFR.
+  Cạnh không đủ nghiêng thì từ chối đo. Chi tiết + sai số: [docs/buoi17_mtf_sfr.md](docs/buoi17_mtf_sfr.md).
 - **Fixture**: hệ tọa độ bám theo vật, `T = pose_now @ pose_train⁻¹`, ROI chạy = `roi_train.transformed(T)`
   (`core/fixture.py`). Chi tiết + kết quả kiểm chứng: [docs/buoi11_pipeline_fixture.md](docs/buoi11_pipeline_fixture.md).
 - **Gauge**: đo từ kết quả các bước trước (số có sẵn, điểm–điểm, điểm–đường, góc) rồi so dung sai. Không có số đo thì không
@@ -142,7 +147,7 @@ python -m vision_toolkit.gui.viewer samples\images\bar_slanted.png
 | Sửa ROI | kéo thân để dời, 8 tay nắm vuông để đổi cỡ (cạnh đối diện đứng yên), tay nắm tròn để xoay, hoặc gõ số |
 | Sửa vành khuyên | 2 tay nắm vuông trên tia giữa cung: bán kính trong/ngoài · 2 tay nắm tròn: hai đầu cung (kéo quanh tâm, đầu kia đứng yên) |
 | Chạy | F5 / nút Run. Mặc định tự chạy lại mỗi khi sửa ROI hoặc tham số |
-| Lưu / mở Tool + ROI | File → Lưu Tool + ROI… (Ctrl+S) / Mở Tool + ROI… (Ctrl+Shift+O): file JSON trong `vision_toolkit/jobs/` (có 3 file mẫu `vidu_*.json`) |
+| Lưu / mở Tool + ROI | File → Lưu Tool + ROI… (Ctrl+S) / Mở Tool + ROI… (Ctrl+Shift+O): file JSON trong `vision_toolkit/jobs/` (có 4 file mẫu `vidu_*.json`) |
 | Pipeline (buổi 11) | Pipeline → Mở Pipeline… (Ctrl+Shift+P), chạy F6. Khung trái: từng bước + OK / KHÔNG ĐẠT / LỖI / BỎ QUA; bấm một dòng để xem chi tiết. ROI đã dời vẽ xanh lơ, trục Fixture đỏ (x) / lục (y) |
 | Nhãn chữ trên ảnh | Phím **L** hoặc Xem ▸ Nhãn chữ trên ảnh: Gọn / Đầy đủ / Tắt. Vạch lục = đạt, đỏ = không đạt, xám = chưa so dung sai. Bấm một dòng trong bảng Pipeline để làm nổi nhãn của bước đó |
 | Sửa dung sai (buổi 12) | bấm đúp dòng Gauge trong bảng Pipeline, hoặc nút Dung sai…; Pipeline chạy lại ngay. Muốn giữ: Pipeline → Lưu Pipeline… |

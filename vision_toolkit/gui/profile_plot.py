@@ -1,9 +1,10 @@
 """Đồ thị nhỏ tự vẽ bằng QPainter (không cần matplotlib).
 
-Hai chế độ, chọn theo values của kết quả:
+Ba chế độ, chọn theo values của kết quả:
     có "profile" + "gradient"   Caliper / Finder: profile và gradient dọc hướng quét, vạch = cạnh
     có "histogram"              Histogram / Blob: histogram mức xám trong ROI, vạch = ngưỡng Blob,
                                 dải tô = vùng mềm [t − s/2, t + s/2] khi softness > 0
+    có "sfr" + "freq"           MTF/SFR: đường SFR theo tần số, vạch = MTF50, Nyquist, tần số đang đọc
 """
 from __future__ import annotations
 
@@ -29,6 +30,7 @@ class ProfilePlot(QWidget):
         self.hist = None
         self.threshold = None
         self.softness = 0.0
+        self.sfr: dict | None = None
 
     def set_data(self, values: dict | None):
         if values and "profile" in values and "gradient" in values:
@@ -43,7 +45,43 @@ class ProfilePlot(QWidget):
         self.hist = np.asarray(h, float) if h is not None and self.profile is None else None
         self.threshold = values.get("threshold") if values else None
         self.softness = float(values.get("softness", 0.0)) if values else 0.0
+        self.sfr = values if values and "sfr" in values and "freq" in values else None
         self.update()
+
+    def _paint_sfr(self, p: QPainter):
+        """SFR 0..1 cy/px. Bên phải Nyquist tô nền tối hơn: cảm biến không ghi đúng được chi tiết ở đó."""
+        v = self.sfr
+        area = QRectF(self.rect()).adjusted(34, 20, -10, -20)
+        top = max(1.05, float(v["sfr"][v["freq"] <= 0.5].max()) * 1.05)
+        x_of = lambda f: area.left() + f * area.width()
+        y_of = lambda m: area.bottom() - min(max(m, 0.0), top) / top * area.height()
+        p.fillRect(QRectF(x_of(0.5), area.top(), area.width() / 2, area.height()), QColor(16, 16, 16))
+        for m in (0, 0.5, 1):
+            p.setPen(QPen(QColor(80, 80, 80), 1, Qt.PenStyle.DotLine))
+            p.drawLine(QPointF(area.left(), y_of(m)), QPointF(area.right(), y_of(m)))
+            p.setPen(QColor(150, 150, 150))
+            p.drawText(QPointF(6, y_of(m) + 4), f"{m:g}")
+        for f in (0, 0.25, 0.5, 0.75, 1):
+            text = f"{f:g}"
+            w = p.fontMetrics().horizontalAdvance(text)
+            p.drawText(QPointF(min(x_of(f) - w / 2, self.width() - w - 4), self.height() - 5), text)
+        p.setPen(QPen(PROFILE_COLOR, 1.6))
+        p.drawPolyline(QPolygonF([QPointF(x_of(f), y_of(m)) for f, m in zip(v["freq"], v["sfr"])]))
+        p.setPen(QPen(GRADIENT_COLOR, 1.2, Qt.PenStyle.DashLine))
+        p.drawLine(QPointF(x_of(v["at_freq"]), area.bottom()), QPointF(x_of(v["at_freq"]), y_of(v["mtf_f"])))
+        amber = QColor(255, 200, 60)
+        if v["mtf50"] is not None:
+            p.setPen(QPen(amber, 1.4))
+            p.drawLine(QPointF(x_of(v["mtf50"]), area.bottom()), QPointF(x_of(v["mtf50"]), y_of(0.5)))
+        # Chú thích nằm trên cùng, ngoài vùng vẽ: không bao giờ đè lên đường cong
+        x = 8.0
+        for text, color in (("SFR theo cy/px", QColor(160, 160, 160)),
+                            ("MTF50 —" if v["mtf50"] is None else f"MTF50 = {v['mtf50']:.3f}", amber),
+                            (f"MTF({v['at_freq']:g}) = {v['mtf_f']:.3f}", GRADIENT_COLOR),
+                            ("nền tối: quá Nyquist", QColor(130, 130, 130))):
+            p.setPen(color)
+            p.drawText(QPointF(x, 13), text)
+            x += p.fontMetrics().horizontalAdvance(text) + 18
 
     def _paint_histogram(self, p: QPainter):
         """Cột dọc theo √(số pixel): đỉnh nền to gấp trăm lần vật nhỏ vẫn còn thấy được đỉnh của vật."""
@@ -79,9 +117,12 @@ class ProfilePlot(QWidget):
         if self.hist is not None and self.hist.sum() > 0:
             self._paint_histogram(p)
             return
+        if self.sfr is not None:
+            self._paint_sfr(p)
+            return
         if self.profile is None or len(self.profile) < 2:
             p.setPen(QColor(150, 150, 150))
-            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Profile (Caliper) hoặc histogram (Histogram, Blob) hiện ở đây sau khi chạy")
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Profile (Caliper), histogram (Histogram, Blob) hoặc SFR (MtfSfr) hiện ở đây sau khi chạy")
             return
         area = QRectF(self.rect()).adjusted(8, 18, -8, -18)
         n = len(self.profile)

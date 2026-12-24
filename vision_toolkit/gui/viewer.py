@@ -62,6 +62,7 @@ from .tool_registry import GAUGE, PIPELINE_SPECS, TOOLS, ToolSpec
 ROOT_DIR = app_paths.resource_root()                  # mã nguồn: thư mục dự án; bản .exe: thư mục _internal
 SAMPLES_DIR = ROOT_DIR / "samples" / "images"
 PLATE_DIR = ROOT_DIR / "samples" / "plate"          # ảnh tấm chi tiết cho Pipeline + Fixture (buổi 11)
+SFR_DIR = ROOT_DIR / "samples" / "sfr"              # chart cạnh nghiêng cho MTF/SFR (buổi 17)
 TOOL_FILTER = "Tool + ROI (*.json);;Tất cả (*)"
 PIPELINE_FILTER = "Pipeline (*.json);;Tất cả (*)"
 IMAGE_FILTER = "Ảnh (*.png *.bmp *.tif *.tiff *.jpg *.jpeg);;Tất cả (*)"
@@ -341,7 +342,7 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, dock)
 
         self.plot = ProfilePlot()
-        pdock = QDockWidget("Đồ thị: profile (Caliper) / histogram + ngưỡng (Histogram, Blob)", self)
+        pdock = QDockWidget("Đồ thị: profile (Caliper) / histogram + ngưỡng (Histogram, Blob) / SFR (MtfSfr)", self)
         pdock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable)
         pdock.setWidget(self.plot)
         self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, pdock)
@@ -399,10 +400,11 @@ class MainWindow(QMainWindow):
             sm = m.addMenu("Ảnh mẫu")
             for f in sorted(SAMPLES_DIR.glob("*.png")):
                 sm.addAction(f.name, lambda f=f: self.open_image(f))
-            if PLATE_DIR.is_dir():
-                pm = sm.addMenu("Tấm chi tiết (buổi 11)")
-                for f in sorted(PLATE_DIR.glob("*.png")):
-                    pm.addAction(f.name, lambda f=f: self.open_image(f))
+            for folder, title in ((PLATE_DIR, "Tấm chi tiết (buổi 11)"), (SFR_DIR, "Chart đo MTF (buổi 17)")):
+                if folder.is_dir():
+                    pm = sm.addMenu(title)
+                    for f in sorted(folder.glob("*.png")):
+                        pm.addAction(f.name, lambda f=f: self.open_image(f))
         self._action(m, "Ảnh kế tiếp trong thư mục", "PgDown", lambda: self.step_image(+1))
         self._action(m, "Ảnh trước trong thư mục", "PgUp", lambda: self.step_image(-1))
         m.addSeparator()
