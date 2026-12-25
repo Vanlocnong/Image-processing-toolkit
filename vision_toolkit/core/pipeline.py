@@ -37,6 +37,7 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
+from ..calibration.pixel_to_mm import Calibration, CalibrationError
 from .fixture import Fixture, FixtureError, offset_from_train, pose_from_points, pose_from_result
 from .roi import ROI, AnnulusROI, CircleROI, PolygonROI, RectROI, RotatedRectROI
 from .tool import Graphic, ResultTool, Tool, ToolResult
@@ -49,7 +50,7 @@ COLOR_AXIS_Y = (80, 220, 80)       # trục y của fixture (lục)
 DAT, KHONG_DAT, LOI = "ĐẠT", "KHÔNG ĐẠT", "LỖI"      # kết luận cho cả ảnh: viewer, CSV, tự kiểm tra dùng chung
 
 FORMAT = "vision_toolkit.pipeline"
-VERSION = 2                        # 2 (buổi 12): thêm bước "gauge". File không có gauge vẫn ghi version 1.
+VERSION = 3                        # 2 (buổi 12): thêm bước "gauge" · 3 (buổi 18): có hiệu chuẩn mm. Luôn ghi số nhỏ nhất đủ dùng.
 
 
 @dataclass
@@ -151,9 +152,13 @@ class PipelineResult:
             if src is not None and s.success:
                 g, ok = out[src], s.result.passed
                 note = next((x.note if x.label in g.label else f"{s.name} = {x.label}\n{x.note}" for x in own if x.note), "")
+                text = g.label
+                if ok and own and own[0].label not in text:      # ĐẠT, đo bằng mm: ghi mm ngay sau số px, không dùng dòng cảnh báo
+                    first, *rest = text.split("\n")
+                    text = "\n".join([f"{first} = {own[0].label}", *rest])
                 out[src] = replace(g, ok=ok if g.ok is None else g.ok and ok, color=own[0].color if own else g.color,
                                    note="\n".join(t for t in (g.note, note) if t),
-                                   label=f"{g.label}\n{s.name}: {'ĐẠT' if ok else 'KHÔNG ĐẠT'}")
+                                   label=f"{text}\n{s.name}: {'ĐẠT' if ok else 'KHÔNG ĐẠT'}")
                 continue
             own = [replace(g, step=s.name) for g in own]
             has_label = any(g.label and not g.detail for g in own)
@@ -195,6 +200,7 @@ class PipelineResult:
 class Pipeline:
     def __init__(self, name: str = "pipeline", steps: list | None = None):
         self.name = name
+        self.calibration: Calibration | None = None      # px → mm, dùng cho Gauge có unit="mm" (buổi 18)
         self.steps: list[ToolStep | FixtureStep | GaugeStep] = []
         for s in steps or []:
             self._add(s)
@@ -287,13 +293,19 @@ class Pipeline:
     def _run(self, image: np.ndarray, training: bool) -> PipelineResult:
         t0 = time.perf_counter()
         done: dict[str, StepResult] = {}
+        calib_error = ""                              # ảnh khác cỡ lúc hiệu chuẩn: chỉ các phép đo mm lỗi, phép đo px vẫn chạy
+        if self.calibration is not None:
+            try:
+                self.calibration.check_image(image.shape)
+            except CalibrationError as exc:
+                calib_error = str(exc)
         for step in self.steps:
             if isinstance(step, ToolStep):
                 done[step.name] = self._run_tool(step, image, done)
             elif isinstance(step, FixtureStep):
                 done[step.name] = self._run_fixture(step, done, training)
             else:
-                done[step.name] = self._run_gauge(step, done)
+                done[step.name] = self._run_gauge(step, done, self.calibration, calib_error)
         return PipelineResult(done, (time.perf_counter() - t0) * 1000)
 
     @staticmethod
@@ -338,14 +350,18 @@ class Pipeline:
         return StepResult(step.name, "fixture", r, None, T, sources=step.sources)
 
     @staticmethod
-    def _run_gauge(step: GaugeStep, done: dict[str, StepResult]) -> StepResult:
+    def _run_gauge(step: GaugeStep, done: dict[str, StepResult], calib: Calibration | None = None,
+                   calib_error: str = "") -> StepResult:
         """Nguồn nào không có kết quả ⇒ BỎ QUA. Nguồn KHÔNG ĐẠT (passed=False) vẫn đo được nên vẫn gauge."""
         for n in step.sources:
             if not done[n].success:
                 why = "bị bỏ qua" if done[n].skipped else f"lỗi: {done[n].result.message}"
                 r = ToolResult(step.tool.name, success=False, message=f"Bỏ qua: nguồn {n!r} {why}")
                 return StepResult(step.name, "gauge", r, skipped=True, sources=step.sources)
-        r = step.tool.run_results([done[n].result for n in step.sources], step.field)
+        if calib_error and step.tool.needs_calibration:
+            r = ToolResult(step.tool.name, success=False, message=calib_error)
+            return StepResult(step.name, "gauge", r, sources=step.sources)
+        r = step.tool.run_results([done[n].result for n in step.sources], step.field, calib)
         return StepResult(step.name, "gauge", r, sources=step.sources)
 
     # --- lưu / nạp -------------------------------------------------------------------------------
@@ -363,7 +379,12 @@ class Pipeline:
                 steps.append({"type": "fixture", "name": s.name, "sources": list(s.sources),
                               "train_pose": {k: float(v) for k, v in tp.to_dict().items()} if tp else None})
         version = 2 if any(isinstance(s, GaugeStep) for s in self.steps) else 1
-        return {"format": FORMAT, "version": version, "name": self.name, "steps": steps}
+        d = {"format": FORMAT, "version": version, "name": self.name, "steps": steps}
+        if self.calibration is not None or any(isinstance(s, GaugeStep) and s.tool.needs_calibration for s in self.steps):
+            d["version"] = 3
+        if self.calibration is not None:
+            d["calibration"] = self.calibration.to_dict()
+        return d
 
     @staticmethod
     def from_dict(d: dict) -> "Pipeline":
@@ -372,6 +393,8 @@ class Pipeline:
         if d.get("version", 0) > VERSION:
             raise ValueError(f"File version {d['version']} mới hơn phần mềm (đọc được tới {VERSION})")
         p = Pipeline(d.get("name", "pipeline"))
+        if d.get("calibration") is not None:
+            p.calibration = Calibration.from_dict(d["calibration"])
         for i, s in enumerate(d.get("steps", [])):
             kind = s.get("type")
             try:

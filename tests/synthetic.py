@@ -363,3 +363,147 @@ def plate_gauge_pipeline(train_image: np.ndarray, train_pose=(320.0, 240.0, 0.0)
     for name, mode, sources, field, nominal, tm, tp in PLATE_GAUGES:
         p.add_gauge(name, GaugeTool(mode=mode, nominal=nominal, tol_minus=tm, tol_plus=tp), *sources, field=field)
     return p
+
+
+# --- Mặt phẳng chụp nghiêng: tấm mẫu hiệu chuẩn + chi tiết biết kích thước mm (buổi 18) ----------------------
+#
+# Camera lỗ kim: điểm (X, Y) mm trên mặt phẳng → xoay (tilt quanh trục Y, pitch quanh trục X, roll) → lùi ra Z mm → chiếu với tiêu cự
+# f px. Tích của các bước đó là một ma trận 3×3 G (mm → px) biết chính xác, là đáp án để so với kết quả hiệu chuẩn.
+
+def plane_camera(tilt=0.0, pitch=0.0, roll=0.0, Z=400.0, f=2300.0, size=(1280, 960), shift=(0.0, 0.0), height=0.0) -> np.ndarray:
+    """G (mm → px). shift: dời mặt phẳng (mm); height: mặt đo cao hơn mặt tấm mẫu bao nhiêu mm về phía camera."""
+    a, b, c = np.deg2rad([tilt, pitch, roll])
+    Ry = np.array([[np.cos(a), 0, np.sin(a)], [0, 1, 0], [-np.sin(a), 0, np.cos(a)]])
+    Rx = np.array([[1, 0, 0], [0, np.cos(b), -np.sin(b)], [0, np.sin(b), np.cos(b)]])
+    Rz = np.array([[np.cos(c), -np.sin(c), 0], [np.sin(c), np.cos(c), 0], [0, 0, 1]])
+    R = Rx @ Ry @ Rz
+    t = R @ np.array([*shift, -height]) + (0, 0, Z)
+    K = np.array([[f, 0, (size[0] - 1) / 2], [0, f, (size[1] - 1) / 2], [0, 0, 1]])
+    G = K @ np.column_stack([R[:, 0], R[:, 1], t])
+    return G / G[2, 2]
+
+
+def render_plane(G: np.ndarray, scene, size=(1280, 960), blur=1.0, noise=2.0, seed=0, ss=4, k1=0.0, shade=0.0) -> np.ndarray:
+    """Ảnh uint8 của mặt phẳng qua camera G. scene(X, Y, k) → mức xám; k = số pixel con trên 1 mm tại đó (để làm mịn mép).
+
+    k1: méo ống kính r' = r(1 + k1·r²), r tính theo nửa đường chéo ảnh. shade: độ sáng giảm dần từ trái sang phải (0.3 = còn 70 %).
+    """
+    w, h = size
+    P = np.linalg.inv(G)
+    xs = ((np.arange(w * ss) + 0.5) / ss - 0.5).astype(np.float32)
+    out = np.empty((h * ss, w * ss), np.float32)
+    R = np.hypot(w, h) / 2
+    for r0 in range(0, h * ss, 512):                        # từng dải cho đỡ tốn RAM
+        ys = ((np.arange(r0, min(r0 + 512, h * ss)) + 0.5) / ss - 0.5).astype(np.float32)
+        x, y = np.meshgrid(xs, ys)
+        if k1:                                               # ảnh méo → tọa độ không méo (lặp điểm bất động)
+            dx, dy = x - (w - 1) / 2, y - (h - 1) / 2
+            ux, uy = dx, dy
+            for _ in range(8):
+                s = 1 + k1 * (ux * ux + uy * uy) / R ** 2
+                ux, uy = dx / s, dy / s
+            x, y = ux + (w - 1) / 2, uy + (h - 1) / 2
+        q = P[2, 0] * x + P[2, 1] * y + P[2, 2]
+        X = (P[0, 0] * x + P[0, 1] * y + P[0, 2]) / q
+        Y = (P[1, 0] * x + P[1, 1] * y + P[1, 2]) / q
+        k = ss * np.sqrt(np.abs(q ** 3 / np.linalg.det(P)))
+        out[r0:r0 + len(ys)] = scene(X, Y, k)
+    if blur > 0:
+        out = cv2.GaussianBlur(out, (0, 0), blur * ss, borderType=cv2.BORDER_REPLICATE)
+    img = out.reshape(h, ss, w, ss).mean(axis=(1, 3))
+    if shade:
+        img = img * (1 - shade * np.arange(w) / (w - 1))
+    return to_uint8(img, noise, seed)
+
+
+def _fill(d, k):
+    """d = khoảng cách vào trong hình (mm, > 0 là bên trong) → phần pixel con bị phủ."""
+    return np.clip(d * k + 0.5, 0, 1)
+
+
+def target_scene(target=None, pitch=None, paper=210.0, ink=40.0, stain=None):
+    """Tấm mẫu chấm tròn, gốc ở chấm O. pitch: bước in thật (ngang, dọc). stain: ((i, j), dx, dy, r) vết bẩn cạnh một chấm."""
+    from vision_toolkit.calibration.target import A4_TARGET
+    t = target or A4_TARGET
+    px, py = pitch or (t.pitch, t.pitch)
+
+    def scene(X, Y, k):
+        i, j = np.rint(X / px), np.rint(Y / py)
+        inside = (i >= -t.origin[0]) & (i < t.cols - t.origin[0]) & (j >= -t.origin[1]) & (j < t.rows - t.origin[1])
+        r = np.full_like(X, t.dot_d / 2)
+        for a, b in t.big:
+            r[(i == a) & (j == b)] = t.big_d / 2
+        r *= np.sqrt(px * py) / t.pitch
+        c = _fill(r - np.hypot(X - i * px, Y - j * py), k) * inside
+        if stain:
+            (a, b), dx, dy, rs = stain
+            c = np.maximum(c, _fill(rs - np.hypot(X - a * px - dx, Y - b * py - dy), k))
+        return paper + (ink - paper) * c
+    return scene
+
+
+# Chi tiết mẫu buổi 18 (mm, số tự đặt): tấm 90×60, hai lỗ Ø12 cách nhau 60, rãnh rộng 10
+PART = {"size": (90.0, 60.0), "hole_d": 12.0, "holes": ((-30.0, 12.0), (30.0, 12.0)), "slot": (0.0, 12.0, 10.0, 20.0),
+        "mark": (-28.0, -16.0)}
+
+
+def part_scene(slot_width=None, hole_d=None):
+    W2, H2 = PART["size"][0] / 2, PART["size"][1] / 2
+    su, sv, sw, sh = PART["slot"]
+    sw, d = slot_width or sw, hole_d or PART["hole_d"]
+    mu, mv = PART["mark"]
+
+    def box(X, Y, k, x0, y0, x1, y1):
+        return _fill(np.minimum(X - x0, x1 - X), k) * _fill(np.minimum(Y - y0, y1 - Y), k)
+
+    def scene(X, Y, k):
+        cut = box(X, Y, k, su - sw / 2, sv - sh / 2, su + sw / 2, sv + sh / 2)
+        for u, v in PART["holes"]:
+            cut = np.maximum(cut, _fill(d / 2 - np.hypot(X - u, Y - v), k))
+        img = 45 + 145 * box(X, Y, k, -W2, -H2, W2, H2) * (1 - cut)
+        for x0, y0, x1, y1 in ((-4, -6, -1.5, 6), (-4, -6, 5, -3.5), (-4, -1, 3, 1.5)):          # chữ F
+            img = img - 120 * box(X, Y, k, mu + x0, mv + y0, mu + x1, mv + y1)
+        return img
+    return scene
+
+
+# (tên bước, mode, nguồn, field, danh nghĩa, dung sai ±): đơn vị mm, độ
+PART_GAUGES = (
+    ("g_rong_ranh", "value", ("ranh",), "width", 10.0, 0.05),
+    ("g_r_trai", "value", ("lo_trai",), "r", 6.0, 0.05),
+    ("g_r_phai", "value", ("lo_phai",), "r", 6.0, 0.05),
+    ("g_kc_2lo", "distance", ("lo_trai", "lo_phai"), None, 60.0, 0.05),
+    ("g_lo_canh_duoi", "point_line", ("lo_trai", "canh_duoi"), None, 18.0, 0.05),
+    ("g_vuong_goc", "angle", ("canh_duoi", "canh_trai"), None, 90.0, 0.1),
+)
+
+
+def part_pipeline(train_image: np.ndarray, G: np.ndarray, calib):
+    """Job đo chi tiết PART bằng mm. G (mm → px) của ảnh train, chỉ dùng để đặt ROI đúng chỗ."""
+    from vision_toolkit.calibration.pixel_to_mm import apply_h
+    from vision_toolkit.core import AnnulusROI, Pipeline, RectROI, RotatedRectROI
+    from vision_toolkit.tools import CaliperTool, CircleFinderTool, GaugeTool, LineFinderTool
+    from vision_toolkit.tools.pattern_match import PatternMatchTool, train_template
+
+    def at(u, v):
+        return tuple(float(c) for c in apply_h(G, (u, v))[0])
+
+    mx, my = at(*PART["mark"])
+    tpl = train_template(train_image, RectROI(int(mx) - 34, int(my) - 45, 74, 90))
+    p = Pipeline("do_mm")
+    p.calibration = calib
+    # Vật dời chỗ thì to nhỏ vài % vì camera nghiêng: điểm NCC giảm nhẹ, nên min_score thấp hơn job buổi 11
+    p.add_tool("dinh_vi", PatternMatchTool(tpl, min_score=0.7, angle_min=-20, angle_max=20))
+    p.add_fixture("fx", "dinh_vi")
+    for name, (u, v) in zip(("lo_trai", "lo_phai"), PART["holes"]):
+        p.add_tool(name, CircleFinderTool(polarity="dark_to_light", inlier_tol=2.0), AnnulusROI(*at(u, v), 22, 50), fixture="fx")
+    p.add_tool("ranh", CaliperTool(mode="pair", polarity="light_to_dark"),
+               RotatedRectROI(*at(PART["slot"][0], PART["slot"][1]), 100, 40, 0), fixture="fx")
+    p.add_tool("canh_duoi", LineFinderTool(polarity="light_to_dark"), RotatedRectROI(*at(0, PART["size"][1] / 2), 50, 360, 90),
+               fixture="fx")
+    p.add_tool("canh_trai", LineFinderTool(polarity="dark_to_light"), RotatedRectROI(*at(-PART["size"][0] / 2, 0), 50, 260, 0),
+               fixture="fx")
+    for name, mode, sources, field, nominal, tol in PART_GAUGES:
+        p.add_gauge(name, GaugeTool(mode=mode, nominal=nominal, tol_minus=tol, tol_plus=tol, unit="mm"), *sources, field=field)
+    p.train(train_image)
+    return p

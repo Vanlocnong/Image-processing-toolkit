@@ -13,7 +13,7 @@ Bộ tool xử lý ảnh xám kiểu Cognex VisionPro, tự viết bằng Python
 
 Các tool được nối bằng Pipeline/Job cấu hình JSON, sau này có GUI vẽ ROI.
 
-**Trạng thái:** Giai đoạn 6 (MTF/SFR, buổi 17); Giai đoạn 5 còn phần Job config. Có lớp nền `ROI` (gồm `RotatedRectROI`), `Tool`, `HistogramTool`, `CaliperTool` (dò nhiều cạnh subpixel, đo bề rộng cặp cạnh, quét theo hướng bất kỳ), `LineFinderTool` và `CircleFinderTool` (N caliper + fit TLS / tròn hình học, RANSAC loại ngoại lai), `AnnulusROI`, `BlobTool` (ngưỡng Otsu/cố định, gán nhãn 4/8 lân cận, đo diện tích/trọng tâm/góc cứng hoặc mềm subpixel, lọc), `PatternMatchTool` (NCC bất biến độ sáng, đỉnh subpixel, nhiều kết quả, tìm cả góc xoay −180..180° với pyramid thô → tinh), viewer PySide6 (vẽ ROI chữ nhật/xoay/vành khuyên bằng chuột, train mẫu, chạy Tool, xem overlay, histogram + ngưỡng), bộ ảnh mẫu tổng hợp, ảnh thật công khai để kiểm chứng, công cụ kiểm tra môi trường `python -m vision_toolkit`, chuẩn hóa Tool + ROI (buổi 10), **Pipeline + Fixture** (buổi 11: ROI tự đi theo vật, fixture thô → tinh, lỗi định vị thì bỏ qua bước phụ thuộc), **Gauge** (buổi 12: đo khoảng cách / góc giữa các bước, so dung sai), **đóng gói thử thành .exe** (buổi 13: chạy trên Windows không cần Python), **sửa độ lệch Caliper** (buổi 14: fit đỉnh trên ln của gradient), **chạy cả thư mục ảnh + ghi CSV** (buổi 15), **bù sai số bán kính** (buổi 16) và 479 test.
+**Trạng thái:** buổi 18, đo bằng mm (hiệu chuẩn pixel → mm, mới kiểm chứng trên ảnh giả lập); Giai đoạn 5 còn phần Job config. Có lớp nền `ROI` (gồm `RotatedRectROI`), `Tool`, `HistogramTool`, `CaliperTool` (dò nhiều cạnh subpixel, đo bề rộng cặp cạnh, quét theo hướng bất kỳ), `LineFinderTool` và `CircleFinderTool` (N caliper + fit TLS / tròn hình học, RANSAC loại ngoại lai), `AnnulusROI`, `BlobTool` (ngưỡng Otsu/cố định, gán nhãn 4/8 lân cận, đo diện tích/trọng tâm/góc cứng hoặc mềm subpixel, lọc), `PatternMatchTool` (NCC bất biến độ sáng, đỉnh subpixel, nhiều kết quả, tìm cả góc xoay −180..180° với pyramid thô → tinh), viewer PySide6 (vẽ ROI chữ nhật/xoay/vành khuyên bằng chuột, train mẫu, chạy Tool, xem overlay, histogram + ngưỡng), bộ ảnh mẫu tổng hợp, ảnh thật công khai để kiểm chứng, công cụ kiểm tra môi trường `python -m vision_toolkit`, chuẩn hóa Tool + ROI (buổi 10), **Pipeline + Fixture** (buổi 11: ROI tự đi theo vật, fixture thô → tinh, lỗi định vị thì bỏ qua bước phụ thuộc), **Gauge** (buổi 12: đo khoảng cách / góc giữa các bước, so dung sai), **đóng gói thử thành .exe** (buổi 13: chạy trên Windows không cần Python), **sửa độ lệch Caliper** (buổi 14: fit đỉnh trên ln của gradient), **chạy cả thư mục ảnh + ghi CSV** (buổi 15), **bù sai số bán kính** (buổi 16), **MTF/SFR** (buổi 17), **hiệu chuẩn pixel → mm** (buổi 18) và 567 test.
 
 ## Cài đặt (Windows, PowerShell)
 
@@ -46,6 +46,9 @@ python -m vision_toolkit.run_folder vision_toolkit\jobs\buoi12_do_luong.json sam
 python scripts\validate_batch.py     # buổi 15: lô 37 ảnh biết trước đáp án, chạy hai lần, so từng số (~1 phút)
 python samples\generate_sfr.py        # buổi 17: chart 5 ô vuông nghiêng (tốt, lệch ống kính, mất nét) + job đo MTF50 từng vùng
 python scripts\validate_mtf.py        # buổi 17: MTF/SFR so với công thức, nhiễu, điều kiện chụp sai, ảnh thật (dưới 1 phút)
+python samples\generate_calib.py      # buổi 18: ảnh tấm mẫu + chi tiết chụp bằng camera nghiêng + job đo bằng mm
+python scripts\validate_calibration.py  # buổi 18: một tỷ lệ chung và homography, điều kiện chụp xấu, 24 vị trí (~1 phút)
+python scripts\make_target.py        # buổi 18: tạo lại docs\tam_mau_a4.pdf để in
 python dong_goi\build.py              # buổi 13: đóng gói viewer thành dist\VisionViewer\VisionViewer.exe (cài dong_goi\requirements-build.txt trước)
 python -m vision_toolkit               # "bác sĩ": Python/venv nào, nạp code từ đâu, thư viện, git, module bị che khuất
 ```
@@ -73,6 +76,8 @@ kiểm tra và những gì còn thiếu để phát hành: [docs/buoi13_dong_goi
   −0.073 xuống +0.002 px trên ảnh giả lập. Chi tiết: [docs/buoi16_bu_ban_kinh.md](docs/buoi16_bu_ban_kinh.md).
 - **MTF/SFR (buổi 17):** `MtfSfrTool` đo độ nét từ cạnh nghiêng 3–10° (nguyên lý e-SFR của ISO 12233): MTF50, MTF tại tần số tùy chọn, cả đường SFR.
   Cạnh không đủ nghiêng thì từ chối đo. Chi tiết + sai số: [docs/buoi17_mtf_sfr.md](docs/buoi17_mtf_sfr.md).
+- **Hiệu chuẩn pixel → mm (buổi 18):** chụp tấm mẫu chấm tròn ([docs/tam_mau_a4.pdf](docs/tam_mau_a4.pdf)), tính homography, rồi Gauge đo bằng `unit="mm"`.
+  Bù được camera nghiêng, chưa bù méo ống kính. Chi tiết: [docs/buoi18_pixel_sang_mm.md](docs/buoi18_pixel_sang_mm.md).
 - **Fixture**: hệ tọa độ bám theo vật, `T = pose_now @ pose_train⁻¹`, ROI chạy = `roi_train.transformed(T)`
   (`core/fixture.py`). Chi tiết + kết quả kiểm chứng: [docs/buoi11_pipeline_fixture.md](docs/buoi11_pipeline_fixture.md).
 - **Gauge**: đo từ kết quả các bước trước (số có sẵn, điểm–điểm, điểm–đường, góc) rồi so dung sai. Không có số đo thì không

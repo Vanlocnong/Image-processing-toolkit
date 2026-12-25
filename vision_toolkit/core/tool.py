@@ -289,8 +289,13 @@ class Tool(ABC):
 class ResultTool(Tool):
     """Tool nhận KẾT QUẢ các bước trước thay vì ảnh (buổi 12, Gauge). Vẫn là Tool nên dùng chung PARAMS, JSON, registry.
 
-    Lớp con viết `_process_results(results, field)` và `check_sources(n, field)`. Pipeline gọi `run_results`.
+    Lớp con viết `_process_results(results, field, calib)` và `check_sources(n, field)`. Pipeline gọi `run_results`.
     """
+
+    @property
+    def needs_calibration(self) -> bool:
+        """True = phải có hiệu chuẩn pixel → mm mới đo được (buổi 18)."""
+        return False
 
     def check_sources(self, n: int, field: str | None) -> None:
         """Ném ValueError nếu số nguồn / field không hợp với tham số hiện tại. Gọi lúc dựng Pipeline và lúc chạy."""
@@ -299,14 +304,15 @@ class ResultTool(Tool):
         raise ValueError(f"{self.name} đo từ kết quả các bước khác, không chạy trực tiếp trên ảnh: dùng trong Pipeline")
 
     @abstractmethod
-    def _process_results(self, results: list[ToolResult], field: str | None) -> ToolResult:
+    def _process_results(self, results: list[ToolResult], field: str | None, calib=None) -> ToolResult:
         """Thuật toán chính."""
 
-    def run_results(self, results: list[ToolResult], field: str | None = None) -> ToolResult:
-        """Như Tool.run: đo thời gian, bắt lỗi. Không ra số ⇒ success=False (không phải "không đạt")."""
+    def run_results(self, results: list[ToolResult], field: str | None = None, calib=None) -> ToolResult:
+        """Như Tool.run: đo thời gian, bắt lỗi. Không ra số ⇒ success=False (không phải "không đạt").
+        calib: Calibration (calibration/pixel_to_mm.py) hoặc None."""
         t0 = time.perf_counter()
         try:
-            r = self._process_results(results, field)
+            r = self._process_results(results, field, calib)
         except Exception as exc:
             r = ToolResult(self.name, success=False, message=f"{type(exc).__name__}: {exc}")
         r.elapsed_ms = (time.perf_counter() - t0) * 1000
