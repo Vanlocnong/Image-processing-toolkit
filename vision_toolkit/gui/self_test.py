@@ -150,6 +150,27 @@ def run(report_path: str | Path, screenshot: str | Path | None = None) -> int:
         assert got == EXPECTED, f"kết luận trong CSV sai: {got}"
         return dlg.summary.text()
 
+    def calibrate_and_measure():
+        """Tìm tấm mẫu qua đúng hộp thoại hiệu chuẩn, gắn vào job đo mm, chạy ảnh tốt và ảnh lỗi."""
+        from .calibration_dialog import CalibrationDialog
+        fresh = MainWindow()
+        try:
+            assert fresh.open_image(root / "samples" / "calib" / "tam_mau.png")
+            dlg = CalibrationDialog(fresh.image, "", fresh)
+            assert dlg.compute(), dlg.status.text()
+            fresh.apply_calibration_dialog(dlg)
+            assert fresh.load_pipeline_file(app_paths.bundled_jobs_dir() / "buoi18_do_mm.json")
+            fresh.set_calibration(dlg.calibration)
+            assert fresh.attach_calibration()
+            for stem, want in (("vat_trai", DAT), ("loi_ranh_rong", KHONG_DAT)):
+                assert fresh.open_image(root / "samples" / "calib" / "vat" / f"{stem}.png")
+                res = fresh.pipeline_result
+                _numbers(res.to_dict()["steps"], f"calib.{stem}", numbers)
+                assert res.verdict == want, f"{stem} ra {res.verdict}, đúng phải là {want}"
+            return dlg.calibration.summary()
+        finally:
+            fresh.close()
+
     def save_unicode():
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "Thư mục có dấu" / "job thử.json"
@@ -180,6 +201,7 @@ def run(report_path: str | Path, screenshot: str | Path | None = None) -> int:
         check("chạy cả thư mục, ghi CSV", batch_folder)
         for stem in TOOL_JOBS:
             check(f"tool {stem}", lambda s=stem: tool_job(s))
+        check("hiệu chuẩn px → mm + job đo mm", calibrate_and_measure)
         check("đường dẫn có dấu tiếng Việt", save_unicode)
         check("ghi được vào thư mục người dùng", user_dir_writable)
         check("có đủ ảnh mẫu và icon", lambda: _bundled(root))
@@ -203,7 +225,7 @@ def run(report_path: str | Path, screenshot: str | Path | None = None) -> int:
 
 
 def _bundled(root: Path) -> str:
-    n = {d: len(list((root / "samples" / d).glob("*.png"))) for d in ("images", "plate", "public", "sfr")}
+    n = {d: len(list((root / "samples" / d).glob("*.png"))) for d in ("images", "plate", "public", "sfr", "calib", "calib/vat")}
     assert all(n.values()), f"thiếu ảnh mẫu: {n}"
     assert app_icon_path().is_file(), "thiếu icon"
     return str(n)

@@ -15,6 +15,8 @@ datas = [
     (str(ROOT / "samples/plate"), "samples/plate"),
     (str(ROOT / "samples/public"), "samples/public"),
     (str(ROOT / "samples/sfr"), "samples/sfr"),
+    (str(ROOT / "samples/calib"), "samples/calib"),
+    (str(ROOT / "docs/tam_mau_a4.pdf"), "docs"),
     (str(ROOT / "vision_toolkit/jobs/*.json"), "vision_toolkit/jobs"),
     (str(ICON), "vision_toolkit/gui"),
 ]

@@ -1,0 +1,71 @@
+{
+  "note": "mm; số tự đặt",
+  "camera": {
+    "tilt": 10.0,
+    "pitch": 3.0,
+    "Z": 400.0,
+    "f": 2300.0
+  },
+  "part": {
+    "size": [
+      90.0,
+      60.0
+    ],
+    "hole_d": 12.0,
+    "holes": [
+      [
+        -30.0,
+        12.0
+      ],
+      [
+        30.0,
+        12.0
+      ]
+    ],
+    "slot": [
+      0.0,
+      12.0,
+      10.0,
+      20.0
+    ],
+    "mark": [
+      -28.0,
+      -16.0
+    ]
+  },
+  "images": {
+    "vat_giua": {
+      "shift_mm": [
+        0.0,
+        0.0
+      ],
+      "roll_deg": 0.0,
+      "description": "ảnh train: chi tiết ở giữa"
+    },
+    "vat_trai": {
+      "shift_mm": [
+        -26.0,
+        8.0
+      ],
+      "roll_deg": 4.0,
+      "description": "cùng chi tiết, dời sang trái: số px đổi, số mm không đổi"
+    },
+    "vat_phai": {
+      "shift_mm": [
+        26.0,
+        -8.0
+      ],
+      "roll_deg": -5.0,
+      "description": "cùng chi tiết, dời sang phải"
+    },
+    "loi_ranh_rong": {
+      "shift_mm": [
+        -18.0,
+        -6.0
+      ],
+      "roll_deg": 3.0,
+      "description": "LỖI: rãnh 10.3 mm thay vì 10",
+      "slot_width": 10.3
+    }
+  }
+}

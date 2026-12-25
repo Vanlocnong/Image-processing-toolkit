@@ -12,6 +12,8 @@
       "image": "samples/plate/train.png"      (tùy chọn: ảnh train, chỉ để tham khảo / mở lại)
     }
 
+"calibration": {...} (buổi 18, tùy chọn): phép đổi px → mm của camera chạy job này, xem calibration/pixel_to_mm.py.
+
 train_pose được lưu ⇒ mở file là chạy được ngay, không cần ảnh train. ROI trong file là tọa độ ẢNH TRAIN.
 """
 from __future__ import annotations
@@ -40,5 +42,5 @@ def load_pipeline(path) -> tuple[Pipeline, dict]:
         d = json.loads(path.read_text(encoding="utf-8-sig"))
     except json.JSONDecodeError as exc:
         raise ValueError(f"File JSON hỏng ở dòng {exc.lineno}, cột {exc.colno}: {exc.msg}") from None
-    info = {k: v for k, v in d.items() if k not in ("format", "version", "name", "steps")}
+    info = {k: v for k, v in d.items() if k not in ("format", "version", "name", "steps", "calibration")}
     return Pipeline.from_dict(d), info

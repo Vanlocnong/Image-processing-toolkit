@@ -26,6 +26,8 @@ PgDown / PgUp: ảnh kế tiếp / trước trong cùng thư mục ⇒ duyệt n
 Gauge (buổi 12): bấm đúp dòng Gauge (hoặc nút "Dung sai…") để sửa danh nghĩa / dung sai rồi chạy lại ngay.
 Viewer chỉ gọi Pipeline.run(image) và hiển thị; Fixture/Pipeline nằm ở core/.
 Chạy cả thư mục (buổi 15): Pipeline ▸ "Chạy cả thư mục…" (Ctrl+F6), cửa sổ riêng ở batch_dialog.py, kết quả ra CSV.
+Hiệu chuẩn (buổi 18): menu Hiệu chuẩn → tính phép đổi pixel → mm từ ảnh tấm mẫu (calibration_dialog.py), lưu / mở file, gắn vào
+Pipeline. Có hiệu chuẩn thì thanh trạng thái và khung Kết quả hiện thêm mm.
 Mở file job (buổi 15): menu nào cũng đi qua open_job_file, tự nhận ra file là Tool + ROI hay Pipeline.
 """
 from __future__ import annotations
@@ -41,9 +43,12 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDia
                                QFormLayout, QGroupBox, QHeaderView, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
                                QPushButton, QScrollArea, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
+from ..calibration.pixel_to_mm import Calibration, CalibrationError
+from ..calibration.target import target_graphics
 from ..core.tool import Graphic, ToolResult
 from ..io.image_source import list_images, load_gray
-from ..io.job_file import PIPELINE, job_kind
+from ..io.calibration_file import load_calibration, save_calibration
+from ..io.job_file import CALIBRATION, PIPELINE, job_kind
 from ..io.pipeline_file import load_pipeline, save_pipeline
 from ..io.tool_file import load_tool, save_tool
 from ..core.fixture import FixtureError
@@ -53,16 +58,19 @@ from .. import __version__
 from . import app_paths, crash_log
 from . import roi_edit as re_
 from .batch_dialog import BatchDialog
+from .calibration_dialog import CalibrationDialog
 from .image_view import LABEL_MODES, ImageView
 from .qt_image import gray_to_qimage
 from .profile_plot import ProfilePlot
 from ..core.params import Param
-from .tool_registry import GAUGE, PIPELINE_SPECS, TOOLS, ToolSpec
+from .tool_registry import GAUGE, PIPELINE_SPECS, TOOLS, ToolSpec, mm_text
 
 ROOT_DIR = app_paths.resource_root()                  # mã nguồn: thư mục dự án; bản .exe: thư mục _internal
 SAMPLES_DIR = ROOT_DIR / "samples" / "images"
 PLATE_DIR = ROOT_DIR / "samples" / "plate"          # ảnh tấm chi tiết cho Pipeline + Fixture (buổi 11)
 SFR_DIR = ROOT_DIR / "samples" / "sfr"              # chart cạnh nghiêng cho MTF/SFR (buổi 17)
+CALIB_DIR = ROOT_DIR / "samples" / "calib"          # tấm mẫu + chi tiết đo bằng mm (buổi 18)
+CALIB_FILTER = "Hiệu chuẩn (*.json);;Tất cả (*)"
 TOOL_FILTER = "Tool + ROI (*.json);;Tất cả (*)"
 PIPELINE_FILTER = "Pipeline (*.json);;Tất cả (*)"
 IMAGE_FILTER = "Ảnh (*.png *.bmp *.tif *.tiff *.jpg *.jpeg);;Tất cả (*)"
@@ -254,6 +262,7 @@ class MainWindow(QMainWindow):
         self.pipeline_train_image: Path | None = None
         self.pipeline_result: PipelineResult | None = None
         self.batch_dialog: BatchDialog | None = None
+        self.calibration: Calibration | None = None      # px → mm của camera đang dùng (buổi 18)
 
         self.view = ImageView()
         self.setCentralWidget(self.view)
@@ -405,6 +414,10 @@ class MainWindow(QMainWindow):
                     pm = sm.addMenu(title)
                     for f in sorted(folder.glob("*.png")):
                         pm.addAction(f.name, lambda f=f: self.open_image(f))
+            if CALIB_DIR.is_dir():
+                pm = sm.addMenu("Tấm mẫu và chi tiết đo mm (buổi 18)")
+                for f in [*sorted(CALIB_DIR.glob("*.png")), *sorted((CALIB_DIR / "vat").glob("*.png"))]:
+                    pm.addAction(f.name, lambda f=f: self.open_image(f))
         self._action(m, "Ảnh kế tiếp trong thư mục", "PgDown", lambda: self.step_image(+1))
         self._action(m, "Ảnh trước trong thư mục", "PgUp", lambda: self.step_image(-1))
         m.addSeparator()
@@ -441,6 +454,16 @@ class MainWindow(QMainWindow):
         self._action(p, "Sửa dung sai Gauge đang chọn…", "", self.edit_gauge_dialog)
         self._action(p, "Lưu Pipeline…", "", self.save_pipeline_dialog)
         self._action(p, "Đóng Pipeline", "", self.close_pipeline)
+
+        c = self.menuBar().addMenu("&Hiệu chuẩn")
+        self._action(c, "Hiệu chuẩn từ ảnh tấm mẫu đang mở…", "Ctrl+K", self.calibrate_dialog)
+        c.addSeparator()
+        self._action(c, "Mở hiệu chuẩn…", "", self.load_calibration_dialog)
+        self._action(c, "Lưu hiệu chuẩn…", "", self.save_calibration_dialog)
+        self._action(c, "Gắn vào Pipeline đang mở", "", self.attach_calibration)
+        self._action(c, "Bỏ hiệu chuẩn (chỉ hiện px)", "", lambda: self.set_calibration(None))
+        self.calib_label = QLabel("Chưa hiệu chuẩn")
+        self.statusBar().addPermanentWidget(self.calib_label)
 
         h = self.menuBar().addMenu("&Trợ giúp")
         self._action(h, "Giới thiệu…", "", self.show_about)
@@ -542,7 +565,90 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Không mở được file", str(exc))
             self.statusBar().showMessage(f"Không mở được file: {exc}")
             return False
+        if kind == CALIBRATION:
+            return self.load_calibration_file(path)
         return self.load_pipeline_file(path) if kind == PIPELINE else self.load_tool_file(path)
+
+    # ------------------------------------------------------------------ hiệu chuẩn px → mm (buổi 18)
+
+    def calibrate_dialog(self) -> bool:
+        if self.image is None:
+            self.statusBar().showMessage("Mở ảnh chụp tấm mẫu trước")
+            return False
+        dlg = CalibrationDialog(self.image, app_paths.image_ref(self.path) or "", self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return False
+        self.apply_calibration_dialog(dlg)
+        return True
+
+    def apply_calibration_dialog(self, dlg: CalibrationDialog):
+        self.set_calibration(dlg.calibration)
+        self._clear_result()
+        self.view.set_graphics(target_graphics(dlg.calibration, dlg.detection))
+        self.summary.setText(f"{dlg.calibration.summary()}\n\nVạch đỏ trên ảnh: sai số từng chấm, phóng đại 100 lần.\n"
+                             "Muốn dùng lại: Hiệu chuẩn ▸ Lưu hiệu chuẩn…")
+
+    def set_calibration(self, calib: Calibration | None):
+        self.calibration = calib
+        lo, hi = calib.scale_range() if calib else (0, 0)
+        self.calib_label.setText(f"Đã hiệu chuẩn: {(lo + hi) / 2:.4f} mm/px" + (" (đổi theo vị trí)" if hi / lo > 1.001 else "")
+                                 if calib else "Chưa hiệu chuẩn")
+        self.calib_label.setToolTip(calib.summary() if calib else "Menu Hiệu chuẩn, Ctrl+K")
+        if self.last_result is not None:
+            self.show_result(self.last_result)
+
+    def _mm_text(self, r: ToolResult) -> str:
+        """Số đo mm của một Tool chạy lẻ. Ảnh khác cỡ lúc hiệu chuẩn thì nói rõ, không hiện số sai."""
+        if self.calibration is None or self.image is None:
+            return ""
+        try:
+            self.calibration.check_image(self.image.shape)
+        except CalibrationError as exc:
+            return str(exc)
+        return mm_text(r, self.calibration)
+
+    def load_calibration_dialog(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Mở hiệu chuẩn", str(app_paths.open_jobs_dir()), CALIB_FILTER)
+        if path:
+            self.open_job_file(path)
+
+    def load_calibration_file(self, path) -> bool:
+        try:
+            calib = load_calibration(path)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Không mở được hiệu chuẩn", str(exc))
+            return False
+        self.set_calibration(calib)
+        self.statusBar().showMessage(f"Đã mở hiệu chuẩn từ {path}")
+        return True
+
+    def save_calibration_dialog(self):
+        if self.calibration is None:
+            self.statusBar().showMessage("Chưa có hiệu chuẩn để lưu")
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Lưu hiệu chuẩn", str(self._save_dir() / "hieu_chuan.json"), CALIB_FILTER)
+        if path:
+            self.save_calibration_file(path)
+
+    def save_calibration_file(self, path) -> bool:
+        try:
+            save_calibration(path, self.calibration)
+        except OSError as exc:
+            QMessageBox.warning(self, "Không lưu được hiệu chuẩn", str(exc))
+            return False
+        self.statusBar().showMessage(f"Đã lưu hiệu chuẩn vào {path}")
+        return True
+
+    def attach_calibration(self) -> bool:
+        """Pipeline giữ hiệu chuẩn riêng của nó. Đổi là đổi số đo, nên phải bấm ở đây chứ viewer không tự làm."""
+        if self.pipeline is None or self.calibration is None:
+            self.statusBar().showMessage("Cần có cả Pipeline đang mở và hiệu chuẩn")
+            return False
+        self.pipeline.calibration = self.calibration
+        if self.image is not None:
+            self.run_pipeline()
+        self.statusBar().showMessage("Đã gắn hiệu chuẩn vào Pipeline (chỉ trong bộ nhớ, lưu bằng Pipeline ▸ Lưu Pipeline…)")
+        return True
 
     # ------------------------------------------------------------------ tool
 
@@ -771,6 +877,9 @@ class MainWindow(QMainWindow):
         text = self.spec().summary(r)
         if r.message:
             text = f"{text}   ·   {r.message}" if text else r.message
+        mm = self._mm_text(r)
+        if mm:
+            text = f"{text}\n{mm}"
         self.summary.setStyleSheet("")
         self.summary.setText(f"{text}\n({r.elapsed_ms:.1f} ms)")
         cols, rows = self.spec().table(r)
@@ -877,6 +986,8 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Không mở được Pipeline: {exc}")
             return False
         self.pipeline = pipe
+        if pipe.calibration is not None:
+            self.set_calibration(pipe.calibration)
         self.pipe_name.setText(f"<b>{pipe.name}</b> — {len(pipe.steps)} bước"
                                + ("" if pipe.trained else "  ·  <span style='color:#e05050'>chưa train</span>"))
         self._fill_pipeline_table(None)
@@ -1057,8 +1168,13 @@ class MainWindow(QMainWindow):
         h, w = self.image.shape
         col, row = round(x), round(y)          # pixel chứa điểm: tâm pixel là số nguyên
         val = f"{self.image[row, col]}" if 0 <= col < w and 0 <= row < h else "—"
+        mm = ""
+        c = self.calibration
+        if c is not None and (c.image_size is None or tuple(c.image_size) == (w, h)):
+            X, Y = c.to_mm((x, y))[0]
+            mm = f"   ·   {X:.2f}, {Y:.2f} mm"
         self.statusBar().showMessage(
-            f"x = {x:8.2f}   y = {y:8.2f}   pixel ({col}, {row}) = {val}   ·   zoom {self.view.zoom() * 100:.0f} %")
+            f"x = {x:8.2f}   y = {y:8.2f}{mm}   pixel ({col}, {row}) = {val}   ·   zoom {self.view.zoom() * 100:.0f} %")
 
 
 def _parse_self_test(args: list[str]) -> tuple[str, str | None] | None:

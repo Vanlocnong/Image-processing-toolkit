@@ -15,7 +15,7 @@ from ..core.tool import Tool, ToolResult
 from ..tools.caliper import DARK_TO_LIGHT, CaliperTool
 from ..tools.blob import BlobTool
 from ..tools.circle_line_fit import CircleFinderTool, LineFinderTool
-from ..tools.gauge import GaugeTool
+from ..tools.gauge import GaugeTool, value_mm
 from ..tools.histogram import HistogramTool
 from ..tools.mtf_sfr import MtfSfrTool
 from ..tools.pattern_match import PatternMatchTool
@@ -288,6 +288,19 @@ def _gauge_summary(r: ToolResult) -> str:
     lo = "−∞" if v["lower"] is None else f"{v['lower']:.3f}"
     hi = "+∞" if v["upper"] is None else f"{v['upper']:.3f}"
     return f"{v['measured']:.3f}{u}   [{lo} … {hi}]"
+
+
+def mm_text(r: ToolResult, calib) -> str:
+    """Dòng mm hiện thêm khi chạy lẻ một Tool (buổi 18). Phép đổi nằm ở tools/gauge.py, dùng chung với Gauge."""
+    if not r.success:
+        return ""
+    out = []
+    for field, label in (("width", "bề rộng"), ("r", "bán kính")):
+        if r.values.get(field) is not None:
+            out.append(f"{label} = {value_mm(r, field, calib):.4f} mm")
+    if r.pose is not None and not calib.covers([(r.pose.tx, r.pose.ty)]):
+        out.append("ngoài vùng tấm mẫu, số mm là ngoại suy")
+    return "Đổi sang mm: " + "   ·   ".join(out) if out else ""
 
 
 GAUGE = ToolSpec(tool_cls=GaugeTool, roi_kinds=(), table=_gauge_table, summary=_gauge_summary,

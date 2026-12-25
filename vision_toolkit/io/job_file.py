@@ -7,14 +7,15 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from ..calibration.pixel_to_mm import FORMAT as CALIBRATION_FORMAT
 from ..core.pipeline import FORMAT as PIPELINE_FORMAT
 from .tool_file import FORMAT as TOOL_FORMAT
 
-TOOL, PIPELINE = "tool", "pipeline"
+TOOL, PIPELINE, CALIBRATION = "tool", "pipeline", "calibration"
 
 
 def job_kind(path: str | Path) -> str:
-    """"tool" (một Tool + ROI) hoặc "pipeline". File khác: ValueError nói rõ vì sao."""
+    """"tool" (một Tool + ROI) hoặc "pipeline" / "calibration" (px → mm). File khác: ValueError nói rõ vì sao."""
     try:
         d = json.loads(Path(path).read_text(encoding="utf-8-sig"))
     except json.JSONDecodeError as exc:
@@ -26,4 +27,6 @@ def job_kind(path: str | Path) -> str:
         return TOOL
     if fmt == PIPELINE_FORMAT:
         return PIPELINE
+    if fmt == CALIBRATION_FORMAT:
+        return CALIBRATION
     raise ValueError(f"Không phải file của Vision Toolkit (format = {fmt!r}, cần {TOOL_FORMAT!r} hoặc {PIPELINE_FORMAT!r})")

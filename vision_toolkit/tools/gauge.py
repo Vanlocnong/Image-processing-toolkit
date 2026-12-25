@@ -17,6 +17,9 @@ Vì sao không cần đổi kết quả về hệ ảnh train trước khi đo: 
 đổi khi vật dời + xoay (Fixture chỉ dời + xoay, scale = 1). Riêng tọa độ đơn lẻ ("cx", "cy") thì có đổi theo vật:
 đừng gauge tọa độ đó, hãy đo khoảng cách tới một mốc trên vật.
 
+Đơn vị (buổi 18): `unit` = "mm" thì đổi ĐIỂM sang mm trước, đo sau. Không nhân số px với một hệ số: camera nghiêng thì mỗi
+chỗ trên ảnh có tỷ lệ riêng. Cần Pipeline có hiệu chuẩn; danh nghĩa và dung sai khi đó cũng là mm.
+
 Nguyên tắc AN TOÀN: không có số đo (tool nguồn lỗi, Caliper không thấy cặp cạnh...) ⇒ success = False, không bao giờ ĐẠT.
 """
 from __future__ import annotations
@@ -31,6 +34,8 @@ from ..core.tool import Graphic, ResultTool, ToolResult
 COLOR_OK = (60, 210, 100)
 COLOR_NG = (255, 70, 70)
 EPS = 1e-9                      # 24.1 − 24 = 0.10000000000000142 trong float64: số đúng bằng giới hạn vẫn phải ĐẠT
+
+MM_FIELDS = {"width": "mm", "r": "mm", "area": "mm²"}      # kết quả đổi được sang mm; tên khác thì từ chối
 
 N_SOURCES = {"value": 1, "distance": 2, "point_line": 2, "angle": 2}
 
@@ -98,7 +103,14 @@ class GaugeTool(ResultTool):
               decimals=3, none_text="Không giới hạn dưới", tooltip="Giới hạn dưới = danh nghĩa − số này (≥ 0)"),
         Param("tol_plus", "float", 0.1, label="Dung sai +", minimum=-1, maximum=1e6, optional=True, step=0.01,
               decimals=3, none_text="Không giới hạn trên", tooltip="Giới hạn trên = danh nghĩa + số này (≥ 0)"),
+        Param("unit", "choice", "px", label="Đơn vị", choices=("px", "mm"),
+              tooltip="mm: cần Pipeline có hiệu chuẩn (menu Hiệu chuẩn). Danh nghĩa và dung sai cũng tính theo đơn vị này.\n"
+                      "Đo góc: mm = góc thật trên mặt phẳng, đã bù camera nghiêng"),
     )
+
+    @property
+    def needs_calibration(self) -> bool:
+        return self.unit == "mm"
 
     def _configure(self):
         for n in ("tol_minus", "tol_plus"):
@@ -115,6 +127,8 @@ class GaugeTool(ResultTool):
         if (self.mode == "value") != bool(field):
             raise ValueError("mode 'value' cần `field` (tên kết quả, vd. 'width')" if self.mode == "value"
                              else f"mode {self.mode!r} không dùng `field`")
+        if self.unit == "mm" and field and field.split(".")[-1] not in MM_FIELDS:
+            raise ValueError(f"Không đổi được {field!r} sang mm. Đổi được: {list(MM_FIELDS)}")
 
     def limits(self) -> tuple[float | None, float | None]:
         return (None if self.tol_minus is None else self.nominal - self.tol_minus,
@@ -122,34 +136,50 @@ class GaugeTool(ResultTool):
 
     def unit_for(self, field: str | None) -> str:
         """Đơn vị của số đo, biết trước khi chạy (đầu bảng tổng hợp cần cả khi không ảnh nào đo được)."""
-        return _unit_of(field) if self.mode == "value" else "°" if self.mode == "angle" else "px"
+        if self.mode == "angle":
+            return "°"
+        if self.unit == "mm":
+            return MM_FIELDS[field.split(".")[-1]] if self.mode == "value" else "mm"
+        return _unit_of(field) if self.mode == "value" else "px"
 
     def judge(self, x: float) -> bool:
         lo, hi = self.limits()
         return (lo is None or x >= lo - EPS) and (hi is None or x <= hi + EPS)
 
     # --- đo ---------------------------------------------------------------------------------------
-    def _process_results(self, results: list[ToolResult], field: str | None) -> ToolResult:
+    def _process_results(self, results: list[ToolResult], field: str | None, calib=None) -> ToolResult:
         self.check_sources(len(results), field)
+        if self.unit == "px":
+            calib = None
+        elif calib is None:
+            raise ValueError("Đo bằng mm nhưng Pipeline chưa có hiệu chuẩn (menu Hiệu chuẩn)")
         unit, line = self.unit_for(field), []       # line: đoạn kích thước vẽ trên ảnh
         if self.mode == "value":
-            x = value_from_result(results[0], field)
+            x = value_from_result(results[0], field) if calib is None else value_mm(results[0], field, calib)
             anchor = _anchor(results[0])
             line = [anchor] if anchor else []
         elif self.mode == "distance":
-            p1, p2 = (point_from_result(r) for r in results)
-            x = math.hypot(p2[0] - p1[0], p2[1] - p1[1])
+            p1, p2 = (point_from_result(r) if calib is None else point_mm_ready(r, calib) for r in results)
+            x = math.hypot(p2[0] - p1[0], p2[1] - p1[1]) if calib is None else calib.distance(p1, p2)
             line = [p1, p2]
         elif self.mode == "point_line":
-            p = point_from_result(results[0])
-            foot = point_line_foot(p, *line_from_result(results[1]))
-            x = math.hypot(p[0] - foot[0], p[1] - foot[1])
+            p = point_from_result(results[0]) if calib is None else point_mm_ready(results[0], calib)
+            q, a = line_from_result(results[1])
+            if calib is None:
+                foot = point_line_foot(p, q, a)
+                x = math.hypot(p[0] - foot[0], p[1] - foot[1])
+            else:                                  # chân đường vuông góc phải tìm trong hệ mm: vuông góc trên ảnh ≠ vuông góc thật
+                pm, (qm, am) = calib.to_mm(p)[0], line_mm(q, a, calib)
+                fm = point_line_foot(pm, qm, am)
+                x = math.hypot(pm[0] - fm[0], pm[1] - fm[1])
+                foot = tuple(float(v) for v in calib.to_px(fm)[0])
             line = [p, foot]
         else:
             (q1, a1), (q2, a2) = (line_from_result(r) for r in results)
-            x = line_angle_near(a1, a2, self.nominal)
+            shown = line_angle_near(a1, a2, self.nominal)
+            x = shown if calib is None else line_angle_near(line_mm(q1, a1, calib)[1], line_mm(q2, a2, calib)[1], self.nominal)
             # hai đoạn ngắn cùng gốc theo hướng hai đường: nhìn thấy độ mở của góc
-            line = [_along(q1, a1, 90), q1, _along(q1, a1 + x, 90)]
+            line = [_along(q1, a1, 90), q1, _along(q1, a1 + shown, 90)]
 
         lo, hi = self.limits()
         ok = self.judge(x)
@@ -160,12 +190,14 @@ class GaugeTool(ResultTool):
         if not ok:
             over, side, lim = (x - hi, "trên", hi) if hi is not None and x > hi else (lo - x, "dưới", lo)
             msg = f"vượt giới hạn {side} {lim:.3f} một lượng {_with_unit(over, unit)}"
+        if calib is not None and line and not calib.covers(line):
+            msg = f"{msg} · " * bool(msg) + "CHÚ Ý: ngoài vùng tấm mẫu, số mm là ngoại suy"
         color = COLOR_OK if ok else COLOR_NG
         graphics = []
         text = _with_unit(x, unit)
         note = "" if ok else f"KHÔNG ĐẠT · {limits_text(lo, hi)}"
         if self.mode == "value":
-            if not ok and line:                    # ĐẠT thì không vẽ: tool nguồn đã ghi số đó trên ảnh rồi
+            if line and (not ok or calib is not None):     # px + ĐẠT thì không vẽ: tool nguồn đã ghi số đó trên ảnh rồi
                 graphics = [Graphic("cross", line, color, label=text, note=note, ok=ok)]
         else:
             at = line[0] if self.mode == "angle" else tuple((c0 + c1) / 2 for c0, c1 in zip(*line))
@@ -173,6 +205,42 @@ class GaugeTool(ResultTool):
         return ToolResult(self.name, passed=ok, message=msg, graphics=graphics, values={
             "measured": x, "unit": unit, "nominal": self.nominal, "lower": lo, "upper": hi,
             "deviation": dev, "usage": usage})
+
+
+def line_mm(q, angle_deg: float, calib) -> tuple[tuple[float, float], float]:
+    """Đường thẳng trên ảnh → đường thẳng trên mặt phẳng (mm). Đổi hai điểm cách nhau 100 px: homography giữ đường thẳng nên đủ."""
+    a, b = calib.to_mm([_along(q, angle_deg, -50), _along(q, angle_deg, 50)])
+    m = calib.to_mm(q)[0]
+    return (float(m[0]), float(m[1])), math.degrees(math.atan2(b[1] - a[1], b[0] - a[0]))
+
+
+def point_mm_ready(result: ToolResult, calib) -> tuple[float, float]:
+    """Điểm (px) sẵn sàng đổi sang mm. Riêng tâm vòng tròn của CircleFinder phải bù trước: camera nghiêng thì vòng tròn thành elip
+    và tâm elip không phải ảnh của tâm thật (lỗ Ø12 mm, nghiêng 10°: lệch 0.09 px, khoảng 0.015 mm)."""
+    p = point_from_result(result)
+    r = result.values.get("r") if result.tool_name == "CircleFinder" else None
+    return calib.circle_center(*p, r) if r else p
+
+
+def value_mm(result: ToolResult, field: str, calib) -> float:
+    """Một kết quả của tool nguồn, đổi sang mm.
+
+    width (Caliper)   khoảng cách mm giữa hai cạnh đã đo
+    r, area           nhân với tỷ lệ TẠI TÂM vật. Vòng tròn chụp nghiêng thành elip; √(diện tích) co theo đúng tỷ lệ √|det J|
+    """
+    x = value_from_result(result, field)
+    last = field.split(".")[-1]
+    if last == "width":
+        e = result.values.get("edges") or []
+        if len(e) != 2:
+            raise ValueError(f"{result.tool_name}: cần đúng hai cạnh để đổi bề rộng sang mm")
+        return calib.distance((e[0]["x"], e[0]["y"]), (e[1]["x"], e[1]["y"]))
+    owner = result.values                              # "blobs.2.area": tâm phải là tâm của đúng blob số 2
+    for key in field.split(".")[:-1]:
+        owner = owner[int(key)] if isinstance(owner, (list, tuple)) else owner[key]
+    c = (owner["cx"], owner["cy"]) if "cx" in owner else point_from_result(result)
+    s = calib.scale_at(*c)
+    return x * s * s if last == "area" else x * s
 
 
 def limits_text(lo: float | None, hi: float | None) -> str:
