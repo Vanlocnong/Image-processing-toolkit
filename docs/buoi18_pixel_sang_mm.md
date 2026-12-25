@@ -136,3 +136,73 @@ python -m vision_toolkit.gui.viewer              # mở viewer
    `vat_trai.png`: khoảng cách hai lỗ còn khoảng 58.26 mm, KHÔNG ĐẠT. Đừng lưu job sau bước này.
 6. **Cả thư mục.** Mở lại `buoi18_do_mm.json`, Ctrl+F6, chọn `samples\calib\vat`: 3 ĐẠT, 1 KHÔNG ĐẠT.
 7. **Job cũ.** Mở `buoi12_do_luong.json` với ảnh `train.png`: vẫn đo px, vẫn ĐẠT.
+
+## 13. Kết quả chạy lại các bước review trên máy Windows
+
+Ngày 25/12/2026, Windows 11, Python 3.15.2, màn hình 100 %, code của `main` sau khi merge PR #18. Bộ test: 567 passed. Các bước ở mục 12 được chạy tuần tự bằng
+`python scripts\capture_buoi18.py`: script mở viewer thật, bấm nút, đối chiếu kết quả rồi tự chụp cửa sổ. **26/26 kiểm tra đúng mong đợi.** Riêng hộp thoại
+chọn file của Windows thì script bỏ qua, đưa thẳng đường dẫn vào viewer. Số liệu đầy đủ: [ket_qua.json](images/buoi18_review/ket_qua.json).
+
+| Bước | Kiểm tra | Mong đợi | Đo được | |
+|---|---|---|---|---|
+| 1 | Số chấm tìm được | 187 | 187 | Đúng |
+| 1 | Sai số RMS: homography / một tỷ lệ chung | 0.0010 / 1.2445 mm | 0.0010 / 1.2445 mm | Đúng |
+| 2 | `vat_giua.png`, khoảng cách hai lỗ | ĐẠT, 60.00 mm | ĐẠT, 60.003 mm | Đúng |
+| 3 | Rãnh ở `vat_trai` / `vat_giua` / `vat_phai`, px | 55.26 / 56.55 / 57.89 | 55.26 / 56.55 / 57.89 | Đúng |
+| 3 | Cùng rãnh đó, mm | 10.00 | 10.002 / 10.003 / 10.000 | Đúng |
+| 4 | `loi_ranh_rong.png`, bề rộng rãnh | KHÔNG ĐẠT, 10.301 mm | KHÔNG ĐẠT, 10.301 mm | Đúng |
+| 5 | `vat_trai.png` với một tỷ lệ chung | KHÔNG ĐẠT, 58.26 mm | KHÔNG ĐẠT, 58.262 mm | Đúng |
+| 6 | Cả thư mục `samples\calib\vat` | 3 ĐẠT, 1 KHÔNG ĐẠT | 3 ĐẠT, 1 KHÔNG ĐẠT | Đúng |
+| 7 | Job buổi 12 trên `train.png` | ĐẠT, đơn vị px | ĐẠT, đơn vị px | Đúng |
+
+### Bước 1: hiệu chuẩn
+
+Hai mô hình đặt cạnh nhau. Một tỷ lệ chung lệch tới 3.29 mm vì ảnh tấm mẫu chụp nghiêng.
+
+![Hộp thoại hiệu chuẩn](images/buoi18_review/b1a_hop_thoai.png)
+
+Sau khi bấm "Dùng hiệu chuẩn này", mỗi chấm có dấu cộng, hai trục x, y xuất phát từ chấm gốc. Thanh dưới có thêm tọa độ mm.
+
+![Đã hiệu chuẩn](images/buoi18_review/b1b_da_hieu_chuan.png)
+
+### Bước 2: đo bằng mm
+
+![Vật ở giữa, ĐẠT](images/buoi18_review/b2_vat_giua.png)
+
+### Bước 3: cùng vật, chỗ khác
+
+Nhấn PgDown từ `vat_giua`: tới `vat_phai`, rồi `vat_trai`. So nhãn `ranh` ở hai ảnh: số px khác nhau, số mm như nhau.
+
+![Vật bên phải, ĐẠT](images/buoi18_review/b3_vat_phai.png)
+
+![Vật bên trái, ĐẠT](images/buoi18_review/b3_vat_trai.png)
+
+### Bước 4: hàng hỏng
+
+Chỉ nhãn `ranh` chuyển đỏ, các phép đo khác vẫn đạt.
+
+![Rãnh rộng, KHÔNG ĐẠT](images/buoi18_review/b4_loi_ranh_rong.png)
+
+### Bước 5: một tỷ lệ chung sai thế nào
+
+Chọn "Một tỷ lệ chung" rồi gắn vào Pipeline.
+
+![Chọn một tỷ lệ chung](images/buoi18_review/b5a_chon_mot_ty_le.png)
+
+Cùng ảnh `vat_trai` vừa ĐẠT ở bước 3, giờ 5 trong 6 phép đo KHÔNG ĐẠT. Góc vuông cũng đọc thành 87.8°. Hàng tốt bị loại chỉ vì phép đổi sai.
+
+![Một tỷ lệ chung, KHÔNG ĐẠT](images/buoi18_review/b5b_mot_ty_le_sai.png)
+
+### Bước 6: cả thư mục
+
+![Chạy cả thư mục](images/buoi18_review/b6_ca_thu_muc.png)
+
+### Bước 7: job cũ
+
+![Job buổi 12 vẫn đo px](images/buoi18_review/b7_job_cu.png)
+
+### Hai điểm về giao diện, chưa sửa
+
+- **Bước 7:** góc dưới phải vẫn ghi "Đã hiệu chuẩn: 0.1755 mm/px" vì viewer còn giữ hiệu chuẩn của job mở trước. Số đo của job cũ không bị ảnh hưởng, nhưng dễ
+  gây hiểu nhầm. Trước mắt, bấm Hiệu chuẩn ▸ Bỏ hiệu chuẩn.
+- Cột "Kết quả" ở bảng Pipeline bị khuất một phần, phải kéo ngang hoặc bấm vào dòng để xem đủ.
