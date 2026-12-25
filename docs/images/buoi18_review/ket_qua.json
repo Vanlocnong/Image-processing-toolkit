@@ -1,0 +1,192 @@
+{
+ "he_dieu_hanh": "Windows-11-10.0.26300-SP0",
+ "python": "3.15.2",
+ "qt": "windows",
+ "ti_le_man_hinh": 1.0,
+ "font": "Segoe UI",
+ "tat_ca_dung": true,
+ "kiem_tra": [
+  {
+   "buoc": "1",
+   "kiem_tra": "Số chấm tìm được",
+   "mong_doi": "187",
+   "thuc_te": "187",
+   "dung": true
+  },
+  {
+   "buoc": "1",
+   "kiem_tra": "Sai số RMS, homography",
+   "mong_doi": "0.001 ± 0.0002 mm",
+   "thuc_te": "0.0010 mm",
+   "dung": true
+  },
+  {
+   "buoc": "1",
+   "kiem_tra": "Sai số RMS, một tỷ lệ chung",
+   "mong_doi": "1.2445 ± 0.001 mm",
+   "thuc_te": "1.2445 mm",
+   "dung": true
+  },
+  {
+   "buoc": "1",
+   "kiem_tra": "Thanh dưới có tọa độ mm",
+   "mong_doi": "có",
+   "thuc_te": "có",
+   "dung": true
+  },
+  {
+   "buoc": "2",
+   "kiem_tra": "Kết luận vat_giua.png",
+   "mong_doi": "ĐẠT",
+   "thuc_te": "ĐẠT",
+   "dung": true
+  },
+  {
+   "buoc": "2",
+   "kiem_tra": "Khoảng cách hai lỗ",
+   "mong_doi": "60 ± 0.02 mm",
+   "thuc_te": "60.0032 mm",
+   "dung": true
+  },
+  {
+   "buoc": "2",
+   "kiem_tra": "Rãnh theo px, vat_giua",
+   "mong_doi": "56.55 ± 0.02 px",
+   "thuc_te": "56.5504 px",
+   "dung": true
+  },
+  {
+   "buoc": "2",
+   "kiem_tra": "Rãnh theo mm, vat_giua",
+   "mong_doi": "10 ± 0.01 mm",
+   "thuc_te": "10.0032 mm",
+   "dung": true
+  },
+  {
+   "buoc": "3",
+   "kiem_tra": "PgDown mở ảnh",
+   "mong_doi": "vat_phai.png",
+   "thuc_te": "vat_phai.png",
+   "dung": true
+  },
+  {
+   "buoc": "3",
+   "kiem_tra": "Kết luận vat_phai.png",
+   "mong_doi": "ĐẠT",
+   "thuc_te": "ĐẠT",
+   "dung": true
+  },
+  {
+   "buoc": "3",
+   "kiem_tra": "Rãnh theo px, vat_phai",
+   "mong_doi": "57.89 ± 0.02 px",
+   "thuc_te": "57.8940 px",
+   "dung": true
+  },
+  {
+   "buoc": "3",
+   "kiem_tra": "Rãnh theo mm, vat_phai",
+   "mong_doi": "10 ± 0.01 mm",
+   "thuc_te": "10.0000 mm",
+   "dung": true
+  },
+  {
+   "buoc": "3",
+   "kiem_tra": "PgDown mở ảnh",
+   "mong_doi": "vat_trai.png",
+   "thuc_te": "vat_trai.png",
+   "dung": true
+  },
+  {
+   "buoc": "3",
+   "kiem_tra": "Kết luận vat_trai.png",
+   "mong_doi": "ĐẠT",
+   "thuc_te": "ĐẠT",
+   "dung": true
+  },
+  {
+   "buoc": "3",
+   "kiem_tra": "Rãnh theo px, vat_trai",
+   "mong_doi": "55.26 ± 0.02 px",
+   "thuc_te": "55.2586 px",
+   "dung": true
+  },
+  {
+   "buoc": "3",
+   "kiem_tra": "Rãnh theo mm, vat_trai",
+   "mong_doi": "10 ± 0.01 mm",
+   "thuc_te": "10.0023 mm",
+   "dung": true
+  },
+  {
+   "buoc": "4",
+   "kiem_tra": "Kết luận loi_ranh_rong.png",
+   "mong_doi": "KHÔNG ĐẠT",
+   "thuc_te": "KHÔNG ĐẠT",
+   "dung": true
+  },
+  {
+   "buoc": "4",
+   "kiem_tra": "Bề rộng rãnh",
+   "mong_doi": "10.301 ± 0.002 mm",
+   "thuc_te": "10.3005 mm",
+   "dung": true
+  },
+  {
+   "buoc": "5",
+   "kiem_tra": "Số chấm tìm được",
+   "mong_doi": "187",
+   "thuc_te": "187",
+   "dung": true
+  },
+  {
+   "buoc": "5",
+   "kiem_tra": "Sai số RMS, homography",
+   "mong_doi": "0.001 ± 0.0002 mm",
+   "thuc_te": "0.0010 mm",
+   "dung": true
+  },
+  {
+   "buoc": "5",
+   "kiem_tra": "Sai số RMS, một tỷ lệ chung",
+   "mong_doi": "1.2445 ± 0.001 mm",
+   "thuc_te": "1.2445 mm",
+   "dung": true
+  },
+  {
+   "buoc": "5",
+   "kiem_tra": "Kết luận vat_trai.png",
+   "mong_doi": "KHÔNG ĐẠT",
+   "thuc_te": "KHÔNG ĐẠT",
+   "dung": true
+  },
+  {
+   "buoc": "5",
+   "kiem_tra": "Khoảng cách hai lỗ (thật: 60)",
+   "mong_doi": "58.26 ± 0.02 mm",
+   "thuc_te": "58.2616 mm",
+   "dung": true
+  },
+  {
+   "buoc": "6",
+   "kiem_tra": "Chạy cả thư mục",
+   "mong_doi": "3 ĐẠT, 1 KHÔNG ĐẠT",
+   "thuc_te": "3 ĐẠT, 1 KHÔNG ĐẠT",
+   "dung": true
+  },
+  {
+   "buoc": "7",
+   "kiem_tra": "Kết luận train.png",
+   "mong_doi": "ĐẠT",
+   "thuc_te": "ĐẠT",
+   "dung": true
+  },
+  {
+   "buoc": "7",
+   "kiem_tra": "Đơn vị các phép đo",
+   "mong_doi": "px",
+   "thuc_te": "px",
+   "dung": true
+  }
+ ]
+}
