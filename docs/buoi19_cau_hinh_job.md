@@ -72,7 +72,7 @@ các số cũ (có test giữ điều này).
 |---|---|---|
 | Thêm | `io/job_config.py` | `RunConfig`, `Job`, `load_job`, `save_job`, `changed_parts` |
 | Thêm | `jobs/buoi19_do_mm_ca_thu_muc.json` | job buổi 18 kèm mục `run` |
-| Thêm | `tests/test_job_config.py`, `scripts/capture_buoi19.py` | 35 test; script chạy và chụp các bước review |
+| Thêm | `tests/test_job_config.py`, `scripts/capture_buoi19.py` | 36 test; script chạy và chụp các bước review |
 | Sửa | `io/pipeline_file.py` | `write_text_safely` (ghi qua file tạm), `pipeline_dict` |
 | Sửa | `io/result_logger.py` | `ResultLogger(run=...)`: ghi cài đặt đã dùng vào bản sao job |
 | Sửa | `run_folder.py` | thư mục ảnh thành tùy chọn, thêm `--csv` (`--excel-vn` vẫn dùng được) |
@@ -88,7 +88,7 @@ cd D:\4.project\VisionToolkit                    # vào thư mục dự án
 git fetch origin                                 # tải thông tin commit mới, chưa đổi file nào
 git switch claude/project-thread-wttaeg          # sang nhánh buổi 19 (sau khi merge: git switch main)
 git pull                                         # cập nhật nhánh lên bản mới nhất
-python -m pytest -q                              # chạy test, mong đợi 602 passed, vài phút
+python -m pytest -q                              # chạy test, mong đợi 603 passed, vài phút
 python -m vision_toolkit.gui.viewer              # mở viewer
 ```
 

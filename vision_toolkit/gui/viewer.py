@@ -43,7 +43,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QActionGroup, QColor, QIcon, QKeySequence, QPixmap
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDockWidget,
                                QDoubleSpinBox, QFileDialog,
-                               QFormLayout, QGroupBox, QHeaderView, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
+                               QFormLayout, QGridLayout, QGroupBox, QHeaderView, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
                                QPushButton, QScrollArea, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ..calibration.pixel_to_mm import Calibration, CalibrationError
@@ -407,14 +407,14 @@ class MainWindow(QMainWindow):
         self.job_label.setWordWrap(True)
         self.job_label.setStyleSheet("color: gray")
         lay.addWidget(self.job_label)
-        row = QHBoxLayout()
-        for text, slot in (("Mở…", self.load_pipeline_dialog), ("Lưu", self.save_job), ("Chạy (F6)", self.run_pipeline),
-                           ("Cả thư mục…", self.open_batch_dialog), ("Train lại", self.train_pipeline),
-                           ("Dung sai…", self.edit_gauge_dialog)):
+        grid = QGridLayout()                      # hai hàng: sáu nút một hàng làm khung này rộng ra, ảnh ở giữa bị hẹp lại
+        for i, (text, slot) in enumerate((("Mở…", self.load_pipeline_dialog), ("Lưu", self.save_job),
+                                          ("Dung sai…", self.edit_gauge_dialog), ("Chạy (F6)", self.run_pipeline),
+                                          ("Cả thư mục…", self.open_batch_dialog), ("Train lại", self.train_pipeline))):
             b = QPushButton(text)
             b.clicked.connect(slot)
-            row.addWidget(b)
-        lay.addLayout(row)
+            grid.addWidget(b, i // 3, i % 3)
+        lay.addLayout(grid)
         self.pipe_auto = QCheckBox("Tự chạy Pipeline khi đổi ảnh (PgDown / PgUp)")
         self.pipe_auto.setChecked(True)
         lay.addWidget(self.pipe_auto)

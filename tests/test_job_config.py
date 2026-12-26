@@ -320,3 +320,10 @@ def test_result_column_fits_in_panel(win, job):
     for row in range(t.rowCount()):
         need = t.sizeHintForIndex(t.model().index(row, 2)).height()
         assert t.rowHeight(row) >= need
+
+
+def test_pipeline_panel_does_not_grow(win):
+    """Thêm nút không được làm khung Pipeline rộng quá mức tối thiểu: mỗi px ở đây là một px ảnh bị mất, nhãn trên ảnh hết chỗ."""
+    win.load_pipeline_file(JOBS / "buoi12_do_luong.json")
+    QApplication.processEvents()
+    assert win.pipe_dock.widget().minimumSizeHint().width() <= win.pipe_dock.minimumWidth()
