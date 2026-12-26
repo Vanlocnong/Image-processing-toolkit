@@ -4,6 +4,9 @@ Vì sao cần luồng phụ (QThread): mỗi ảnh mất vài trăm ms, cả lô
 đứng hình, không bấm Dừng được. Luồng phụ KHÔNG được đụng vào widget: nó chỉ phát tín hiệu (signal), Qt xếp tín hiệu vào
 hàng đợi và luồng giao diện nhận lần lượt.
 
+Buổi 19: ba lựa chọn của cửa sổ (thư mục, kiểu CSV, overlay) là RunConfig của job. Cửa sổ điền sẵn từ job, báo lại khi người dùng đổi
+(config_changed) và có nút "Lưu vào job"; việc ghi file do viewer làm.
+
 Luồng phụ chạy trên một BẢN SAO của Pipeline: đang chạy lô mà sửa dung sai trong viewer thì lô vẫn dùng dung sai lúc bấm Chạy.
 """
 from __future__ import annotations
@@ -18,6 +21,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QFormLayout, QHB
 from ..core.batch import BatchItem, BatchSummary, run_batch
 from ..core.pipeline import DAT, Pipeline
 from ..io.image_source import FolderSource
+from ..io.job_config import RunConfig
 from ..io.result_logger import CSV_STYLES, OVERLAYS, ResultLogger, new_run_dir
 from . import app_paths
 
@@ -29,10 +33,10 @@ class BatchWorker(QThread):
     finished_ok = Signal(object)          # BatchSummary
     failed = Signal(str)
 
-    def __init__(self, pipeline: Pipeline, source: FolderSource, folder: Path, style: str, overlays: str, parent=None):
+    def __init__(self, pipeline: Pipeline, source: FolderSource, folder: Path, config: RunConfig, parent=None):
         super().__init__(parent)
         self.pipeline = Pipeline.from_dict(pipeline.to_dict())
-        self.source, self.folder, self.style, self.overlays = source, folder, style, overlays
+        self.source, self.folder, self.config = source, folder, config
 
     def run(self):
         """Chạy trong luồng phụ. Dừng: requestInterruption() từ luồng giao diện, vòng lặp kiểm tra trước mỗi ảnh."""
@@ -41,7 +45,8 @@ class BatchWorker(QThread):
             # chỉ gửi vài chuỗi sang giao diện, không gửi PipelineResult: lô lớn không giữ RAM
             self.item_done.emit((item.index, item.name, item.path, item.verdict, "\n".join(item.reasons), item.elapsed_ms))
         try:
-            with ResultLogger(self.folder, self.pipeline, self.style, self.overlays, self.source.description) as log:
+            with ResultLogger(self.folder, self.pipeline, self.config.csv_style, self.config.overlays,
+                              self.source.description, self.config.to_dict()) as log:
                 summary = run_batch(self.pipeline, self.source, on_item, self.isInterruptionRequested)
         except Exception as exc:              # đầy đĩa, mất quyền ghi...: báo lên giao diện, không để luồng chết im lặng
             self.failed.emit(f"{type(exc).__name__}: {exc}")
@@ -51,8 +56,11 @@ class BatchWorker(QThread):
 
 class BatchDialog(QDialog):
     open_requested = Signal(object)       # Path ảnh người dùng bấm đúp
+    config_changed = Signal(object)       # RunConfig: người dùng đổi lựa chọn, hoặc bấm Chạy
+    save_requested = Signal()             # bấm "Lưu vào job"
 
-    def __init__(self, pipeline: Pipeline, folder: Path | None = None, parent=None):
+    def __init__(self, pipeline: Pipeline, folder: Path | None = None, parent=None, config: RunConfig = RunConfig()):
+        """folder: gợi ý khi job chưa ghi thư mục ảnh. config: phần "run" của job, được ưu tiên."""
         super().__init__(parent)
         self.setWindowTitle(f"Chạy cả thư mục — {pipeline.name}")
         self.resize(900, 560)
@@ -65,6 +73,8 @@ class BatchDialog(QDialog):
         lay = QVBoxLayout(self)
         form = QFormLayout()
         row = QHBoxLayout()
+        saved = app_paths.resolve_image(config.image_folder)
+        folder = saved or folder
         self.folder_edit = QLineEdit(str(folder) if folder else "")
         self.browse_btn = QPushButton("Chọn…")
         self.browse_btn.clicked.connect(self._browse)
@@ -78,11 +88,12 @@ class BatchDialog(QDialog):
                                     "hoặc số bị hiểu thành chữ / sai giá trị.")
         # Đoán theo Windows của máy này; người dùng vẫn đổi được
         comma = QLocale.system().decimalPoint() == ","
-        self.style_combo.setCurrentIndex(self.style_combo.findData("viet_nam" if comma else "quoc_te"))
+        self.style_combo.setCurrentIndex(self.style_combo.findData(config.csv_style or ("viet_nam" if comma else "quoc_te")))
         form.addRow("Kiểu CSV", self.style_combo)
         self.overlay_combo = QComboBox()
         for key, label in OVERLAYS.items():
             self.overlay_combo.addItem(label, key)
+        self.overlay_combo.setCurrentIndex(self.overlay_combo.findData(config.overlays or "khong_dat"))
         form.addRow("Lưu ảnh có vẽ kết quả", self.overlay_combo)
         lay.addLayout(form)
 
@@ -96,10 +107,15 @@ class BatchDialog(QDialog):
         self.progress.setFormat("%v / %m ảnh")
         self.open_btn = QPushButton("Mở thư mục kết quả")
         self.open_btn.clicked.connect(self._open_run_dir)
+        self.save_btn = QPushButton("Lưu vào job")
+        self.save_btn.setToolTip("Ghi thư mục ảnh, kiểu CSV và lựa chọn overlay vào file job (cùng với Pipeline).\n"
+                                 "Lần sau mở job là các ô này được điền sẵn.")
+        self.save_btn.clicked.connect(self._save_to_job)
         for w in (self.run_btn, self.stop_btn):
             row.addWidget(w)
         row.addWidget(self.progress, 1)
         row.addWidget(self.open_btn)
+        row.addWidget(self.save_btn)
         lay.addLayout(row)
 
         self.status = QLabel("Bấm Chạy để bắt đầu.")
@@ -121,6 +137,31 @@ class BatchDialog(QDialog):
         hint.setStyleSheet("color: gray")
         lay.addWidget(hint)
         self._set_running(False)
+        self._shown = self.current_config()           # để phân biệt "người dùng đổi" với "ô chỉ mất focus"
+        self.folder_edit.editingFinished.connect(self._edited)
+        self.style_combo.currentIndexChanged.connect(self._edited)
+        self.overlay_combo.currentIndexChanged.connect(self._edited)
+        if saved is not None and not saved.is_dir():
+            self._say(f"Không thấy thư mục ảnh ghi trong job: {saved}\nCắm lại ổ đĩa, hoặc bấm Chọn… để lấy thư mục khác.", RED)
+
+    # --- cấu hình của job (buổi 19) ---
+
+    def current_config(self) -> RunConfig:
+        text = self.folder_edit.text().strip()
+        return RunConfig(app_paths.image_ref(Path(text).absolute()) if text else None,
+                         self.style_combo.currentData(), self.overlay_combo.currentData())
+
+    def _edited(self, *_):
+        now = self.current_config()
+        if now != self._shown:
+            self._shown = now
+            self.config_changed.emit(now)
+
+    def _save_to_job(self):
+        """Lưu là chấp nhận mọi giá trị đang hiện, kể cả giá trị đoán sẵn chưa ai đụng tới."""
+        self._shown = self.current_config()
+        self.config_changed.emit(self._shown)
+        self.save_requested.emit()
 
     @property
     def running(self) -> bool:
@@ -136,6 +177,7 @@ class BatchDialog(QDialog):
         d = QFileDialog.getExistingDirectory(self, "Chọn thư mục ảnh", self.folder_edit.text())
         if d:
             self.folder_edit.setText(d)
+            self._edited()
 
     def _say(self, text: str, color: str = ""):
         self.status.setStyleSheet(f"color: {color}; font-weight: bold" if color else "")
@@ -160,8 +202,9 @@ class BatchDialog(QDialog):
         self.progress.setRange(0, source.total)
         self.progress.setValue(0)
         self._say(f"Đang chạy {source.total} ảnh…")
-        self.worker = BatchWorker(self.pipeline, source, self.run_dir, self.style_combo.currentData(),
-                                  self.overlay_combo.currentData(), self)
+        self._shown = self.current_config()
+        self.config_changed.emit(self._shown)         # lần chạy này dùng gì thì job nhớ cái đó (chưa ghi file)
+        self.worker = BatchWorker(self.pipeline, source, self.run_dir, self._shown, self)
         self.worker.item_done.connect(self._add_row)
         self.worker.finished_ok.connect(self._done)
         self.worker.failed.connect(self._failed)

@@ -179,6 +179,23 @@ def run(report_path: str | Path, screenshot: str | Path | None = None) -> int:
             assert win.load_pipeline_file(p), "không mở lại được"
         return "lưu + mở lại OK"
 
+    def full_job():
+        """Job buổi 19: mở một file là cửa sổ chạy thư mục đã điền sẵn, lưu ra chỗ khác rồi mở lại vẫn đủ."""
+        fresh = MainWindow()
+        try:
+            assert fresh.load_pipeline_file(app_paths.bundled_jobs_dir() / "buoi19_do_mm_ca_thu_muc.json")
+            assert fresh.pipeline_result.verdict == DAT, fresh.pipeline_result.verdict
+            dlg = fresh.open_batch_dialog()
+            assert Path(dlg.folder_edit.text()).is_dir(), f"không thấy {dlg.folder_edit.text()}"
+            assert dlg.current_config() == fresh.run_config, "ô trong cửa sổ khác với file job"
+            with tempfile.TemporaryDirectory() as d:
+                run = fresh.run_config
+                assert fresh.save_pipeline_file(Path(d) / "a.json") and fresh.load_pipeline_file(Path(d) / "a.json")
+                assert fresh.run_config == run and not fresh.unsaved_changes()
+            return f"thư mục {run.image_folder}, CSV {run.csv_style}"
+        finally:
+            fresh.close()
+
     def user_dir_writable():
         d = app_paths.user_jobs_dir()
         d.mkdir(parents=True, exist_ok=True)
@@ -203,6 +220,7 @@ def run(report_path: str | Path, screenshot: str | Path | None = None) -> int:
             check(f"tool {stem}", lambda s=stem: tool_job(s))
         check("hiệu chuẩn px → mm + job đo mm", calibrate_and_measure)
         check("đường dẫn có dấu tiếng Việt", save_unicode)
+        check("cấu hình job: mở là chạy được ngay", full_job)
         check("ghi được vào thư mục người dùng", user_dir_writable)
         check("có đủ ảnh mẫu và icon", lambda: _bundled(root))
         check("không mượn file ngoài gói", self_contained)

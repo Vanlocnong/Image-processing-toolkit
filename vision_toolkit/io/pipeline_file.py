@@ -12,6 +12,7 @@
       "image": "samples/plate/train.png"      (tùy chọn: ảnh train, chỉ để tham khảo / mở lại)
     }
 
+"run": {...} (buổi 19, tùy chọn): cách chạy cả thư mục, xem io/job_config.py.
 "calibration": {...} (buổi 18, tùy chọn): phép đổi px → mm của camera chạy job này, xem calibration/pixel_to_mm.py.
 
 train_pose được lưu ⇒ mở file là chạy được ngay, không cần ảnh train. ROI trong file là tọa độ ẢNH TRAIN.
@@ -19,20 +20,49 @@ train_pose được lưu ⇒ mở file là chạy được ngay, không cần �
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 from pathlib import Path
 
 from ..core.pipeline import Pipeline
 from .. import tools as _tools  # noqa: F401  nạp mọi Tool vào Tool._registry, nếu không from_dict báo "Không biết Tool"
 
 
-def save_pipeline(path, pipeline: Pipeline, image_path: str | None = None, extra: dict | None = None) -> Path:
-    """extra: ghi chú thêm vào file (vd. nguồn ảnh của lô), khi mở lại nằm trong info."""
-    d = {**pipeline.to_dict(), **{k: v for k, v in (extra or {}).items() if v}}
+def write_text_safely(path, text: str) -> Path:
+    """Ghi ra file tạm CÙNG thư mục rồi đổi tên đè lên file thật (buổi 19).
+
+    Ghi thẳng thì file cũ bị xóa trắng trước khi ghi: mất điện hoặc đầy đĩa đúng lúc đó là mất cả job. Đổi tên trong cùng một ổ
+    đĩa là một thao tác trọn vẹn: hoặc còn file cũ, hoặc đã có file mới, không có trạng thái dở dang.
+    """
+    path = Path(path)
+    if path.exists() and not os.access(path, os.W_OK):      # đổi tên có thể đè được cả file chỉ đọc (Linux): tôn trọng ý người đặt
+        raise PermissionError(f"File chỉ đọc: {path}")
+    fd, tmp = tempfile.mkstemp(prefix=".luu_", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())                            # đẩy hẳn ra đĩa rồi mới đổi tên
+        os.chmod(tmp, path.stat().st_mode & 0o777 if path.exists() else 0o644)      # mkstemp tạo file chỉ mình chủ đọc được
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+    return path
+
+
+def pipeline_dict(pipeline: Pipeline, image_path: str | None = None, extra: dict | None = None) -> dict:
+    """Nội dung file. extra không đè được các trường của Pipeline."""
+    d = pipeline.to_dict()
+    d.update({k: v for k, v in (extra or {}).items() if v and k not in d})
     if image_path:
         d["image"] = str(image_path)
-    path = Path(path)
-    path.write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
-    return path
+    return d
+
+
+def save_pipeline(path, pipeline: Pipeline, image_path: str | None = None, extra: dict | None = None) -> Path:
+    """extra: ghi chú thêm vào file (vd. nguồn ảnh của lô), khi mở lại nằm trong info."""
+    return write_text_safely(path, json.dumps(pipeline_dict(pipeline, image_path, extra), ensure_ascii=False, indent=2))
 
 
 def load_pipeline(path) -> tuple[Pipeline, dict]:
