@@ -28,11 +28,14 @@ Viewer chỉ gọi Pipeline.run(image) và hiển thị; Fixture/Pipeline nằm 
 Chạy cả thư mục (buổi 15): Pipeline ▸ "Chạy cả thư mục…" (Ctrl+F6), cửa sổ riêng ở batch_dialog.py, kết quả ra CSV.
 Hiệu chuẩn (buổi 18): menu Hiệu chuẩn → tính phép đổi pixel → mm từ ảnh tấm mẫu (calibration_dialog.py), lưu / mở file, gắn vào
 Pipeline. Có hiệu chuẩn thì thanh trạng thái và khung Kết quả hiện thêm mm.
+Cấu hình job (buổi 19): "Lưu job" (Ctrl+Shift+S) ghi Pipeline + thư mục ảnh + kiểu CSV vào một file (io/job_config.py). Khung Pipeline báo
+"chưa lưu" khi nội dung khác file; mở job khác hoặc thoát thì hỏi trước.
 Mở file job (buổi 15): menu nào cũng đi qua open_job_file, tự nhận ra file là Tool + ROI hay Pipeline.
 """
 from __future__ import annotations
 
 import sys
+from html import escape
 from pathlib import Path
 
 import numpy as np
@@ -40,7 +43,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QActionGroup, QColor, QIcon, QKeySequence, QPixmap
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDockWidget,
                                QDoubleSpinBox, QFileDialog,
-                               QFormLayout, QGroupBox, QHeaderView, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
+                               QFormLayout, QGridLayout, QGroupBox, QHeaderView, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
                                QPushButton, QScrollArea, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ..calibration.pixel_to_mm import Calibration, CalibrationError
@@ -49,7 +52,7 @@ from ..core.tool import Graphic, ToolResult
 from ..io.image_source import list_images, load_gray
 from ..io.calibration_file import load_calibration, save_calibration
 from ..io.job_file import CALIBRATION, PIPELINE, job_kind
-from ..io.pipeline_file import load_pipeline, save_pipeline
+from ..io.job_config import Job, RunConfig, changed_parts, load_job, save_job
 from ..io.tool_file import load_tool, save_tool
 from ..core.fixture import FixtureError
 from ..core.pipeline import DAT, LOI, GaugeStep, Pipeline, PipelineResult
@@ -246,9 +249,40 @@ class RoiEditor(QGroupBox):
         self.view.set_roi(re_.snap_rect(shape) if shape.kind == re_.RECT else shape)
 
 
-class MainWindow(QMainWindow):
+class StepTable(QTableWidget):
+    """Bảng các bước của Pipeline. Ba cột phải đọc (Bước, Trạng thái, Kết quả) luôn nằm vừa khung, Kết quả xuống dòng khi dài.
+    Tool và thời gian nằm sau, kéo ngang mới thấy (sửa buổi 19: trước đó cột Kết quả giãn theo dòng dài nhất nên bị cắt)."""
+
+    HEADERS = ["Bước", "Trạng thái", "Kết quả", "Tool  [Fixture dùng]", "ms"]
+    RESULT, MIN_RESULT = 2, 160
+
     def __init__(self):
+        super().__init__(0, len(self.HEADERS))
+        self.setHorizontalHeaderLabels(self.HEADERS)
+        self.verticalHeader().setVisible(False)
+        self.setWordWrap(True)
+        self.setHorizontalScrollMode(QTableWidget.ScrollMode.ScrollPerPixel)
+        head = self.horizontalHeader()
+        head.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        head.setSectionResizeMode(self.RESULT, QHeaderView.ResizeMode.Fixed)
+        self.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+
+    def fit(self):
+        used = self.columnWidth(0) + self.columnWidth(1)
+        self.setColumnWidth(self.RESULT, max(self.MIN_RESULT, self.viewport().width() - used))
+        self.resizeRowsToContents()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.fit()
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, ask_unsaved: bool = False):
+        """ask_unsaved: hỏi trước khi bỏ job chưa lưu. Chỉ bật khi có người ngồi trước màn hình (main): script, tự kiểm tra và
+        test không ai bấm được hộp thoại, bật lên là treo."""
         super().__init__()
+        self.ask_unsaved = ask_unsaved
         self.setWindowTitle("Vision Toolkit — Viewer")
         self.resize(1500, 950)
         self.image: np.ndarray | None = None
@@ -263,6 +297,11 @@ class MainWindow(QMainWindow):
         self.pipeline_result: PipelineResult | None = None
         self.batch_dialog: BatchDialog | None = None
         self.calibration: Calibration | None = None      # px → mm của camera đang dùng (buổi 18)
+        self.calib_from_job = False       # hiệu chuẩn đi theo job: đóng / đổi job thì bỏ. False = người dùng tự mở, giữ lại
+        self.job_path: Path | None = None                # file của job đang mở (buổi 19)
+        self.run_config = RunConfig()
+        self.job_notes: dict = {}
+        self._saved_job: dict | None = None              # nội dung lúc mở / lưu gần nhất, để biết có gì chưa lưu
 
         self.view = ImageView()
         self.setCentralWidget(self.view)
@@ -364,14 +403,18 @@ class MainWindow(QMainWindow):
         self.pipe_name = QLabel("Chưa mở Pipeline (menu Pipeline ▸ Mở, Ctrl+Shift+P)")
         self.pipe_name.setWordWrap(True)
         lay.addWidget(self.pipe_name)
-        row = QHBoxLayout()
-        for text, slot in (("Mở…", self.load_pipeline_dialog), ("Chạy (F6)", self.run_pipeline),
-                           ("Cả thư mục…", self.open_batch_dialog), ("Train lại", self.train_pipeline),
-                           ("Dung sai…", self.edit_gauge_dialog)):
+        self.job_label = QLabel()
+        self.job_label.setWordWrap(True)
+        self.job_label.setStyleSheet("color: gray")
+        lay.addWidget(self.job_label)
+        grid = QGridLayout()                      # hai hàng: sáu nút một hàng làm khung này rộng ra, ảnh ở giữa bị hẹp lại
+        for i, (text, slot) in enumerate((("Mở…", self.load_pipeline_dialog), ("Lưu", self.save_job),
+                                          ("Dung sai…", self.edit_gauge_dialog), ("Chạy (F6)", self.run_pipeline),
+                                          ("Cả thư mục…", self.open_batch_dialog), ("Train lại", self.train_pipeline))):
             b = QPushButton(text)
             b.clicked.connect(slot)
-            row.addWidget(b)
-        lay.addLayout(row)
+            grid.addWidget(b, i // 3, i % 3)
+        lay.addLayout(grid)
         self.pipe_auto = QCheckBox("Tự chạy Pipeline khi đổi ảnh (PgDown / PgUp)")
         self.pipe_auto.setChecked(True)
         lay.addWidget(self.pipe_auto)
@@ -382,11 +425,7 @@ class MainWindow(QMainWindow):
         self.pipe_verdict = QLabel("—")
         self.pipe_verdict.setStyleSheet("font-size: 16px; font-weight: bold")
         lay.addWidget(self.pipe_verdict)
-        self.pipe_table = QTableWidget(0, 5)
-        self.pipe_table.setHorizontalHeaderLabels(["Bước", "Trạng thái", "Kết quả", "Tool  [Fixture dùng]", "ms"])
-        self.pipe_table.verticalHeader().setVisible(False)
-        self.pipe_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        self.pipe_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.pipe_table = StepTable()
         self.pipe_table.itemSelectionChanged.connect(self._pipeline_row_selected)
         self.pipe_table.cellDoubleClicked.connect(lambda *_: self.edit_gauge_dialog())
         lay.addWidget(self.pipe_table, 1)
@@ -452,7 +491,8 @@ class MainWindow(QMainWindow):
         self._action(p, "Chạy cả thư mục, ghi CSV…", "Ctrl+F6", self.open_batch_dialog)
         self._action(p, "Train lại Fixture trên ảnh này", "", self.train_pipeline)
         self._action(p, "Sửa dung sai Gauge đang chọn…", "", self.edit_gauge_dialog)
-        self._action(p, "Lưu Pipeline…", "", self.save_pipeline_dialog)
+        self._action(p, "Lưu job", "Ctrl+Shift+S", self.save_job)
+        self._action(p, "Lưu job thành file khác…", "", self.save_pipeline_dialog)
         self._action(p, "Đóng Pipeline", "", self.close_pipeline)
 
         c = self.menuBar().addMenu("&Hiệu chuẩn")
@@ -588,14 +628,28 @@ class MainWindow(QMainWindow):
         self.summary.setText(f"{dlg.calibration.summary()}\n\nVạch đỏ trên ảnh: sai số từng chấm, phóng đại 100 lần.\n"
                              "Muốn dùng lại: Hiệu chuẩn ▸ Lưu hiệu chuẩn…")
 
-    def set_calibration(self, calib: Calibration | None):
-        self.calibration = calib
-        lo, hi = calib.scale_range() if calib else (0, 0)
-        self.calib_label.setText(f"Đã hiệu chuẩn: {(lo + hi) / 2:.4f} mm/px" + (" (đổi theo vị trí)" if hi / lo > 1.001 else "")
-                                 if calib else "Chưa hiệu chuẩn")
-        self.calib_label.setToolTip(calib.summary() if calib else "Menu Hiệu chuẩn, Ctrl+K")
+    def set_calibration(self, calib: Calibration | None, from_job: bool = False):
+        self.calibration, self.calib_from_job = calib, from_job and calib is not None
+        self._update_calib_label()
         if self.last_result is not None:
             self.show_result(self.last_result)
+
+    def _update_calib_label(self):
+        """Hiệu chuẩn của viewer (con trỏ, Tool chạy lẻ) và của job là hai thứ riêng: khác nhau thì phải nói ra (sửa buổi 19)."""
+        calib = self.calibration
+        if calib is None:
+            text = "Chưa hiệu chuẩn"
+        else:
+            lo, hi = calib.scale_range()
+            text = f"Đã hiệu chuẩn: {(lo + hi) / 2:.4f} mm/px" + (" (đổi theo vị trí)" if hi / lo > 1.001 else "")
+            p = self.pipeline
+            if p is not None and p.calibration is None:
+                mm = any(isinstance(s, GaugeStep) and s.tool.needs_calibration for s in p.steps)
+                text += "  ·  job đang mở " + ("CHƯA gắn hiệu chuẩn" if mm else "đo bằng px")
+            elif p is not None and p.calibration is not calib:
+                text += "  ·  job đang mở dùng hiệu chuẩn khác"
+        self.calib_label.setText(text)
+        self.calib_label.setToolTip(calib.summary() if calib else "Menu Hiệu chuẩn, Ctrl+K")
 
     def _mm_text(self, r: ToolResult) -> str:
         """Số đo mm của một Tool chạy lẻ. Ảnh khác cỡ lúc hiệu chuẩn thì nói rõ, không hiện số sai."""
@@ -645,9 +699,11 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Cần có cả Pipeline đang mở và hiệu chuẩn")
             return False
         self.pipeline.calibration = self.calibration
+        self._update_calib_label()
+        self._update_job_label()
         if self.image is not None:
             self.run_pipeline()
-        self.statusBar().showMessage("Đã gắn hiệu chuẩn vào Pipeline (chỉ trong bộ nhớ, lưu bằng Pipeline ▸ Lưu Pipeline…)")
+        self.statusBar().showMessage("Đã gắn hiệu chuẩn vào Pipeline (chỉ trong bộ nhớ, lưu bằng Pipeline ▸ Lưu job)")
         return True
 
     # ------------------------------------------------------------------ tool
@@ -921,20 +977,96 @@ class MainWindow(QMainWindow):
         if self.pipeline is None:
             self.statusBar().showMessage("Chưa có Pipeline để lưu")
             return
-        path, _ = QFileDialog.getSaveFileName(self, "Lưu Pipeline",
-                                              str(self._save_dir() / f"{self.pipeline.name}.json"), PIPELINE_FILTER)
-        if path:
-            self.save_pipeline_file(path)
+        name = self.job_path.name if self.job_path else f"{self.pipeline.name}.json"
+        path, _ = QFileDialog.getSaveFileName(self, "Lưu job", str(self._save_dir() / name), PIPELINE_FILTER)
+        return self.save_pipeline_file(path) if path else False
 
     def save_pipeline_file(self, path) -> bool:
-        """Ảnh ghi trong file job phải là ảnh TRAIN, không phải ảnh đang mở (sửa buổi 12)."""
+        """Ghi cả job: Pipeline + ảnh train + cách chạy thư mục. Từ đây "Lưu job" ghi vào file này."""
+        job = self._job()
         try:
-            save_pipeline(path, self.pipeline, app_paths.image_ref(self.pipeline_train_image))
-        except OSError as exc:                 # hết chỗ, thư mục chỉ đọc...
-            QMessageBox.warning(self, "Không lưu được Pipeline", str(exc))
+            save_job(path, job)
+        except OSError as exc:                 # hết chỗ, thư mục chỉ đọc, file đang bị chương trình khác giữ...
+            QMessageBox.warning(self, "Không lưu được job", f"{exc}\n\nFile cũ (nếu có) còn nguyên.")
             return False
-        self.statusBar().showMessage(f"Đã lưu Pipeline vào {path}")
+        self.job_path, self._saved_job = Path(path), job.to_dict()
+        self._update_job_label()
+        self.statusBar().showMessage(f"Đã lưu job vào {path}")
         return True
+
+    # --- cấu hình job (buổi 19) ---
+
+    def _job(self) -> Job:
+        """Ảnh ghi trong file job phải là ảnh TRAIN, không phải ảnh đang mở (sửa buổi 12)."""
+        return Job(self.pipeline, app_paths.image_ref(self.pipeline_train_image), self.run_config, self.job_notes)
+
+    def save_job(self) -> bool:
+        """Ghi đè file đang mở, không hỏi tên. Chưa có file, hoặc là job mẫu trong bản .exe (cập nhật là mất): hỏi chỗ lưu."""
+        if self.pipeline is None:
+            self.statusBar().showMessage("Chưa có Pipeline để lưu")
+            return False
+        bundled = app_paths.is_frozen() and self.job_path is not None and \
+            self.job_path.resolve().is_relative_to(app_paths.resource_root().resolve())
+        if self.job_path is None or bundled:
+            return bool(self.save_pipeline_dialog())
+        return self.save_pipeline_file(self.job_path)
+
+    def unsaved_changes(self) -> list[str]:
+        """Phần nào của job khác với file. Rỗng = không có gì để mất."""
+        if self.pipeline is None or self._saved_job is None:
+            return []
+        return changed_parts(self._saved_job, self._job().to_dict())
+
+    def confirm_leave_job(self) -> bool:
+        """Gọi trước khi bỏ job đang mở. True = đi tiếp được (không có gì chưa lưu, đã lưu xong, hoặc người dùng chọn bỏ)."""
+        changes = self.unsaved_changes() if self.ask_unsaved else []
+        if not changes:
+            return True
+        name = self.job_path.name if self.job_path else self.pipeline.name
+        box = QMessageBox(QMessageBox.Icon.Question, "Job chưa lưu",
+                          f"{name} có thay đổi chưa lưu:\n" + "\n".join(f"  •  {c}" for c in changes), parent=self)
+        save = box.addButton("Lưu", QMessageBox.ButtonRole.AcceptRole)
+        drop = box.addButton("Bỏ thay đổi", QMessageBox.ButtonRole.DestructiveRole)
+        cancel = box.addButton("Hủy", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(save)
+        box.setEscapeButton(cancel)
+        box.exec()
+        if box.clickedButton() is save:
+            return self.save_job()                      # lưu hỏng thì ở lại, không bỏ mất thay đổi
+        return box.clickedButton() is drop
+
+    def _update_job_label(self, note: str = ""):
+        """Hai dòng đầu khung Pipeline: tên + số bước, rồi tên file, đã lưu hay chưa, thư mục ảnh của lô."""
+        p = self.pipeline
+        if p is None:
+            self.pipe_name.setText("Chưa mở Pipeline (menu Pipeline ▸ Mở, Ctrl+Shift+P)")
+            self.job_label.setText("")
+            self.job_label.setToolTip("")
+            return
+        warn = "" if p.trained else "  ·  <span style='color:#e05050'>chưa train</span>"
+        self.pipe_name.setText(f"<b>{escape(p.name)}</b> — {len(p.steps)} bước{note}{warn}")
+        changes = self.unsaved_changes()
+        parts = [escape(self.job_path.name) if self.job_path else "chưa có file"]
+        if changes:
+            parts.append("<b>● chưa lưu</b>")
+        folder = app_paths.resolve_image(self.run_config.image_folder)
+        if folder is not None:
+            parts.append(f"ảnh: {escape(folder.name or str(folder))}")
+        self.job_label.setText("  ·  ".join(parts))
+        self.job_label.setToolTip(f"File job: {self.job_path or '(chưa có)'}\nThư mục ảnh: {folder or '(chưa ghi trong job)'}"
+                                  + ("\nChưa lưu: " + "; ".join(changes) if changes else ""))
+
+    def _batch_config_changed(self, config: RunConfig):
+        """Cửa sổ chạy thư mục còn mở từ job trước (đang chạy dở) thì không được ghi vào job hiện tại."""
+        if self.batch_dialog is not None and self.batch_dialog.pipeline is self.pipeline:
+            self.run_config = config
+            self._update_job_label()
+
+    def _batch_save_requested(self):
+        if self.batch_dialog.pipeline is not self.pipeline:
+            self.statusBar().showMessage("Viewer đã mở job khác: không lưu cài đặt của cửa sổ này")
+        else:
+            self.save_job()
 
     # --- Gauge (buổi 12) ---
 
@@ -961,7 +1093,7 @@ class MainWindow(QMainWindow):
         buttons.rejected.connect(dlg.reject)
         lay = QVBoxLayout(dlg)
         lay.addWidget(form)
-        lay.addWidget(QLabel("Chỉ đổi trong bộ nhớ. Muốn giữ lại: Pipeline ▸ Lưu Pipeline…"))
+        lay.addWidget(QLabel("Chỉ đổi trong bộ nhớ. Muốn giữ lại: Pipeline ▸ Lưu job (Ctrl+Shift+S)"))
         lay.addWidget(buttons)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self.apply_gauge(step.name, form.values())
@@ -973,6 +1105,7 @@ class MainWindow(QMainWindow):
         except ValueError as exc:
             QMessageBox.warning(self, "Dung sai không hợp lệ", str(exc))
             return False
+        self._update_job_label()
         self.run_pipeline()
         self.pipe_table.selectRow(self.pipeline.names().index(name))
         self._pipeline_row_selected()
@@ -980,19 +1113,29 @@ class MainWindow(QMainWindow):
 
     def load_pipeline_file(self, path) -> bool:
         try:
-            pipe, info = load_pipeline(path)
+            job = load_job(path)
         except (OSError, ValueError, TypeError, KeyError) as exc:
             QMessageBox.warning(self, "Không mở được Pipeline", str(exc))
             self.statusBar().showMessage(f"Không mở được Pipeline: {exc}")
             return False
-        self.pipeline = pipe
+        if not self.confirm_leave_job():
+            self.statusBar().showMessage("Đã hủy mở job")
+            return False
+        self._leave_batch_dialog()
+        pipe = job.pipeline
+        self.pipeline, self.pipeline_result = pipe, None
+        self.job_path, self.run_config, self.job_notes = Path(path), job.run, job.notes
         if pipe.calibration is not None:
-            self.set_calibration(pipe.calibration)
-        self.pipe_name.setText(f"<b>{pipe.name}</b> — {len(pipe.steps)} bước"
-                               + ("" if pipe.trained else "  ·  <span style='color:#e05050'>chưa train</span>"))
+            self.set_calibration(pipe.calibration, from_job=True)
+        elif self.calib_from_job:
+            self.set_calibration(None)            # hiệu chuẩn của job trước, không dính gì tới job này
+        self._update_calib_label()
+        self.pipe_table.clearSelection()
         self._fill_pipeline_table(None)
-        img = app_paths.resolve_image(info.get("image"))
+        img = app_paths.resolve_image(job.image)
         self.pipeline_train_image = img           # để báo rõ khi "Train lại" trên ảnh khác
+        self._saved_job = self._job().to_dict()
+        self._update_job_label()
         if self.image is None and img and img.is_file():
             self.open_image(img)                  # → set_image → tự chạy pipeline
         elif self.image is not None:
@@ -1014,19 +1157,36 @@ class MainWindow(QMainWindow):
             self.batch_dialog.close()
             self.batch_dialog.deleteLater()
         folder = self.path.parent if self.path is not None else None
-        self.batch_dialog = BatchDialog(self.pipeline, folder, self)
+        self.batch_dialog = BatchDialog(self.pipeline, folder, self, self.run_config)
         self.batch_dialog.open_requested.connect(self.open_image)
+        self.batch_dialog.config_changed.connect(self._batch_config_changed)
+        self.batch_dialog.save_requested.connect(self._batch_save_requested)
         self.batch_dialog.show()
         return self.batch_dialog
 
+    def _leave_batch_dialog(self):
+        """Đổi / đóng job: cửa sổ chạy thư mục của job cũ đóng theo, trừ khi đang chạy dở (để chạy nốt, kết quả vẫn ghi đủ)."""
+        if self.batch_dialog is not None and not self.batch_dialog.running:
+            self.batch_dialog.close()
+
     def closeEvent(self, e):
+        if not self.confirm_leave_job():
+            e.ignore()
+            return
         if self.batch_dialog is not None:
             self.batch_dialog.close()                           # chờ luồng phụ xong ảnh hiện tại
         super().closeEvent(e)
 
     def close_pipeline(self):
-        self.pipeline, self.pipeline_result = None, None
-        self.pipe_name.setText("Chưa mở Pipeline")
+        if not self.confirm_leave_job():
+            return
+        self._leave_batch_dialog()
+        self.pipeline, self.pipeline_result, self.pipeline_train_image = None, None, None
+        self.job_path, self.run_config, self.job_notes, self._saved_job = None, RunConfig(), {}, None
+        if self.calib_from_job:
+            self.set_calibration(None)
+        self._update_calib_label()
+        self._update_job_label()
         self.pipe_verdict.setText("—")
         self.pipe_verdict.setStyleSheet("font-size: 16px; font-weight: bold")
         self.pipe_table.setRowCount(0)
@@ -1065,7 +1225,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Không train được", f"{exc}\n\n{self._train_hint()}")
             return False
         self.pipeline_train_image = Path(self.path) if self.path else None
-        self.pipe_name.setText(f"<b>{self.pipeline.name}</b> — {len(self.pipeline.steps)} bước (vừa train lại)")
+        self._update_job_label(" (vừa train lại)")
         self.run_pipeline()
         return True
 
@@ -1122,7 +1282,10 @@ class MainWindow(QMainWindow):
                 item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 if j == 1 and color:
                     item.setForeground(QColor(color))
+                if val:
+                    item.setToolTip(str(val))
                 self.pipe_table.setItem(i, j, item)
+        self.pipe_table.fit()
 
     def _pipeline_row_selected(self):
         """Hiện chi tiết bước được chọn ở khung Kết quả bên phải (dùng lại bảng của từng Tool)."""
@@ -1195,7 +1358,7 @@ def main(argv=None):
     if test:
         from .self_test import run
         return run(*test)
-    w = MainWindow()
+    w = MainWindow(ask_unsaved=True)
     w.show()
     if len(argv) > 1:
         w.open_path(argv[1])                       # ảnh, hoặc file job (kèm ảnh ghi trong file)

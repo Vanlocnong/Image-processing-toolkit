@@ -92,12 +92,14 @@ class ResultLogger:
 
     folder   thư mục RỖNG hoặc chưa có (lấy từ new_run_dir)
     source   ghi vào job.json: lô ảnh này lấy từ đâu
+    run      ghi vào job.json: RunConfig.to_dict() đã dùng, để mở lại bản sao là chạy lại được y như lần đó (buổi 19)
     """
     folder: Path
     pipeline: Pipeline
     style: str = "quoc_te"
     overlays: str = "khong_dat"
     source: str = ""
+    run: dict = field(default_factory=dict)
     _stats: dict[str, _Stats] = field(default_factory=dict, init=False)
 
     def __post_init__(self):
@@ -112,7 +114,7 @@ class ResultLogger:
         self._stats = {g.name: _Stats() for g in self._gauges}
         self._files = []
         try:
-            save_pipeline(self.folder / "job.json", self.pipeline, extra={"image_source": self.source})
+            save_pipeline(self.folder / "job.json", self.pipeline, extra={"image_source": self.source, "run": self.run})
             self._wide = self._open("ket_qua.csv", ["stt", "thoi_gian", "anh", "ket_luan", "ly_do", "ms"]
                                     + [g.name for g in self._gauges])
             self._long = self._open("chi_tiet.csv", ["stt", "anh", "buoc", "tool", "trang_thai", "dai_luong", "gia_tri",
