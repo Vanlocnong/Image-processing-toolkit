@@ -8,11 +8,14 @@ import numpy as np
 
 from ..core.params import Param
 from ..core.roi import ROI
+from ..core.terminals import NUMBER, Terminal
 from ..core.tool import Tool, ToolResult
 
 
 class HistogramTool(Tool):
     name = "Histogram"
+    OUTPUTS = (Terminal("mean", NUMBER, tip="Mức xám trung bình"), Terminal("std", NUMBER, tip="Độ lệch chuẩn"),
+               Terminal("min", NUMBER, tip="Mức xám nhỏ nhất"), Terminal("max", NUMBER, tip="Mức xám lớn nhất"))
     PARAMS = (Param("bins", "int", 256, label="Số bin", minimum=2, maximum=65536),)
 
     def _process(self, image: np.ndarray, roi: ROI | None) -> ToolResult:

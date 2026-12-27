@@ -314,6 +314,7 @@ def test_calibration_opened_by_user_stays_but_label_tells_the_truth(win):
 def test_result_column_fits_in_panel(win, job):
     """Cột Kết quả kết thúc trong khung, và chữ dài nhất đủ chỗ sau khi xuống dòng."""
     win.load_pipeline_file(JOBS / job)
+    win.pipe_tabs.setCurrentWidget(win.pipe_table)          # buổi 20: bảng nằm ở tab thứ hai
     QApplication.processEvents()
     t = win.pipe_table
     assert t.columnViewportPosition(2) + t.columnWidth(2) <= t.viewport().width() + 1

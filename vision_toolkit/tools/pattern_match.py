@@ -43,6 +43,7 @@ import numpy as np
 
 from ..core.params import Param
 from ..core.roi import ROI, bilinear
+from ..core.terminals import NUMBER, PASSED, POSE, Terminal
 from ..core.tool import Graphic, Tool, ToolResult, decode_image, draw_graphics, encode_image
 from ..core.transform import Transform2D
 
@@ -432,6 +433,9 @@ class PatternMatchTool(Tool):
             (u, v) = x − (w−1)/2, y − (h−1)/2; corners = 4 góc khung mẫu (biên ngoài pixel) đã xoay.
     """
     name = "PatternMatch"
+    OUTPUTS = (Terminal("pose", POSE, "Tư thế", tip="Vị trí và góc của kết quả tốt nhất"),
+               Terminal("best_score", NUMBER, tip="Điểm khớp cao nhất, 1 = giống hệt mẫu"),
+               Terminal("count", NUMBER, tip="Số kết quả tìm được"), PASSED)
     REFINE_RADIUS = 3          # px, cửa sổ tìm quanh vị trí dự đoán khi xuống một cấp
     COARSE_MARGIN = 0.15       # ngưỡng ứng viên ở cấp đỉnh = min_score − 0.15 (cấp thô điểm hơi thấp hơn)
 
