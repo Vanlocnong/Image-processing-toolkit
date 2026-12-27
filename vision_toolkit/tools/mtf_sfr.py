@@ -25,6 +25,7 @@ import numpy as np
 
 from ..core.params import Param
 from ..core.roi import ROI, RectROI, RotatedRectROI
+from ..core.terminals import NUMBER, Terminal
 from ..core.tool import Graphic, Tool, ToolResult, draw_graphics
 
 NYQUIST = 0.5                                # cy/px: chi tiết nhỏ nhất cảm biến ghi được (2 pixel một chu kỳ)
@@ -168,6 +169,10 @@ class MtfSfrTool(Tool):
         freq, sfr, esf, lsf, dist   các đường cong
     """
     name = "MtfSfr"
+    OUTPUTS = (Terminal("mtf50", NUMBER, unit="cy/px", tip="Tần số mà MTF còn 50 %"),
+               Terminal("mtf_f", NUMBER, tip="MTF tại tần số đã chọn trong tham số"),
+               Terminal("tilt_deg", NUMBER, unit="°", tip="Góc nghiêng của cạnh"))
+    LPMM = Terminal("mtf50_lpmm", NUMBER, unit="lp/mm", tip="MTF50 trên cảm biến, có khi đã nhập cỡ pixel")
     ROI_TYPES = (RectROI, RotatedRectROI)
     ROI_REQUIRED = True
     PARAMS = (
@@ -183,6 +188,9 @@ class MtfSfrTool(Tool):
         Param("pixel_um", "float", None, label="Cỡ pixel (µm)", minimum=0, maximum=100, optional=True, decimals=3,
               step=0.1, none_text="Không đổi ra lp/mm"),
     )
+
+    def outputs(self, field=None):
+        return self.OUTPUTS + ((self.LPMM,) if self.pixel_um else ())
 
     def _process(self, image: np.ndarray, roi: ROI | None) -> ToolResult:
         x0, y0, w, h = roi.clipped_bbox(image.shape)

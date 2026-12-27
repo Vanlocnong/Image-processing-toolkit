@@ -196,6 +196,14 @@ def run(report_path: str | Path, screenshot: str | Path | None = None) -> int:
         finally:
             fresh.close()
 
+    def tool_tree():
+        """Cây tool buổi 20: đủ bước, đủ dây, không dây nào sai kiểu, vẽ được."""
+        t = win.pipe_tree
+        assert t.topLevelItemCount() == len(win.pipeline.steps) + 1, f"cây có {t.topLevelItemCount()} nút"
+        assert t.graph.links and all(k.ok for k in t.graph.links), "có dây sai kiểu"
+        assert len(t.paths()) == len(t.graph.links) and not t.grab().isNull()
+        return f"{len(t.graph.nodes)} nút, {len(t.graph.links)} dây"
+
     def user_dir_writable():
         d = app_paths.user_jobs_dir()
         d.mkdir(parents=True, exist_ok=True)
@@ -221,6 +229,7 @@ def run(report_path: str | Path, screenshot: str | Path | None = None) -> int:
         check("hiệu chuẩn px → mm + job đo mm", calibrate_and_measure)
         check("đường dẫn có dấu tiếng Việt", save_unicode)
         check("cấu hình job: mở là chạy được ngay", full_job)
+        check("cây tool", tool_tree)
         check("ghi được vào thư mục người dùng", user_dir_writable)
         check("có đủ ảnh mẫu và icon", lambda: _bundled(root))
         check("không mượn file ngoài gói", self_contained)

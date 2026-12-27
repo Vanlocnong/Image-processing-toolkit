@@ -29,6 +29,7 @@ import math
 import numpy as np
 
 from ..core.params import Param
+from ..core.terminals import LINE, NUMBER, PASSED, POINT, Terminal
 from ..core.tool import Graphic, ResultTool, ToolResult
 
 COLOR_OK = (60, 210, 100)
@@ -129,6 +130,18 @@ class GaugeTool(ResultTool):
                              else f"mode {self.mode!r} không dùng `field`")
         if self.unit == "mm" and field and field.split(".")[-1] not in MM_FIELDS:
             raise ValueError(f"Không đổi được {field!r} sang mm. Đổi được: {list(MM_FIELDS)}")
+
+    # --- đầu nối trên cây tool (buổi 20) ---
+    def source_terminals(self, field: str | None) -> tuple[Terminal, ...]:
+        return {"value": (Terminal("src0", NUMBER, "Giá trị đo"),),
+                "distance": (Terminal("src0", POINT, "Điểm 1"), Terminal("src1", POINT, "Điểm 2")),
+                "point_line": (Terminal("src0", POINT, "Điểm"), Terminal("src1", LINE, "Đường thẳng")),
+                "angle": (Terminal("src0", LINE, "Đường 1"), Terminal("src1", LINE, "Đường 2"))}[self.mode]
+
+    def outputs(self, field: str | None = None) -> tuple[Terminal, ...]:
+        u = self.unit_for(field)
+        return (Terminal("measured", NUMBER, unit=u, tip="Số đo được"),
+                Terminal("deviation", NUMBER, unit=u, tip="Số đo trừ danh nghĩa"), PASSED)
 
     def limits(self) -> tuple[float | None, float | None]:
         return (None if self.tol_minus is None else self.nominal - self.tol_minus,

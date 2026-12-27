@@ -28,6 +28,7 @@ import numpy as np
 
 from ..core.params import Param
 from ..core.roi import ROI
+from ..core.terminals import NUMBER, PASSED, POINT, Terminal
 from ..core.tool import Graphic, Tool, ToolResult, draw_graphics
 from ..core.transform import Transform2D
 
@@ -202,6 +203,9 @@ class BlobTool(Tool):
             circularity, angle_deg, major, minor, elongation, holes, touches_border}], histogram (của ROI).
     """
     name = "Blob"
+    OUTPUTS = (Terminal("pose", POINT, "Trọng tâm", tip="Trọng tâm của blob số 0 (theo cách sắp xếp đang chọn)"),
+               Terminal("count", NUMBER, tip="Số blob đạt bộ lọc"),
+               Terminal("blobs.0.area", NUMBER, unit="px²", tip="Diện tích của blob số 0"))
     PARAMS = (
         Param("polarity", "choice", LIGHT, label="Vật", choices=(LIGHT, DARK),
               tooltip="light: vật sáng trên nền tối · dark: vật tối trên nền sáng"),
@@ -221,6 +225,9 @@ class BlobTool(Tool):
         Param("expected_count", "int", None, label="Số blob mong đợi", minimum=-1, maximum=100000, optional=True,
               tooltip="-1 = không kiểm. Đặt 0 để kiểm 'không có khuyết tật' (PASS khi không tìm thấy blob nào)"),
     )
+
+    def outputs(self, field=None):
+        return self.OUTPUTS + (() if self.expected_count is None else (PASSED,))
 
     def _configure(self):
         if self.max_area is not None and self.max_area < self.min_area:

@@ -32,6 +32,7 @@ import numpy as np
 
 from ..core.params import Param
 from ..core.roi import ROI, AnnulusROI, RectROI, RotatedRectROI
+from ..core.terminals import LINE, NUMBER, POINT, Terminal
 from ..core.tool import Graphic, Tool, ToolResult, draw_graphics
 from ..core.transform import Transform2D
 from .caliper import DARK_TO_LIGHT, LIGHT_TO_DARK, POLARITIES, CaliperTool, peak_fit_param
@@ -421,6 +422,9 @@ class LineFinderTool(_FinderBase):
             points = [{x, y, residual, inlier, ...} | None] theo thứ tự caliper (−v → +v).
     """
     name = "LineFinder"
+    OUTPUTS = (Terminal("pose", LINE, "Đường thẳng", tip="Một điểm trên đường và góc của đường"),
+               Terminal("angle_deg", NUMBER, unit="°", tip="Góc của đường so với trục x của ảnh"),
+               Terminal("rms", NUMBER, unit="px", tip="Độ lệch điển hình của các điểm so với đường đã fit"))
     ROI_TYPES = (RectROI, RotatedRectROI)
     PARAMS = _finder_params(10, 2, 3)
 
@@ -499,6 +503,9 @@ class CircleFinderTool(_FinderBase):
             points = [{x, y, residual, inlier, ...} | None] theo thứ tự caliper.
     """
     name = "CircleFinder"
+    OUTPUTS = (Terminal("pose", POINT, "Tâm", tip="Tâm đường tròn"),
+               Terminal("r", NUMBER, unit="px", tip="Bán kính"),
+               Terminal("rms", NUMBER, unit="px", tip="Độ lệch điển hình của các điểm so với đường tròn đã fit"))
     ROI_TYPES = (AnnulusROI,)
     ROI_REQUIRED = True
     OLD_FILE_PARAMS = {**_FinderBase.OLD_FILE_PARAMS, "r_comp": "none"}      # file cũ: bán kính ra đúng số cũ

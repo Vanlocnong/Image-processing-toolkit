@@ -33,6 +33,7 @@ import numpy as np
 
 from .params import Param
 from .roi import ROI
+from .terminals import Terminal
 from .transform import Transform2D
 
 
@@ -146,6 +147,7 @@ class Tool(ABC):
         OLD_FILE_PARAMS  {tên: giá trị} cho tham số thêm SAU khi đã có file lưu: file cũ thiếu tham số đó thì
                    dùng giá trị này thay cho mặc định mới, để job đã lưu không tự đổi số đo.
         ROI_TYPES  các lớp ROI nhận được; () = mọi loại. ROI_REQUIRED = True nếu bắt buộc có ROI.
+        OUTPUTS    các đầu ra hiện trên cây tool (buổi 20): tên + kiểu, để nối dây sang bước sau
 
     Giá trị tham số lưu thành thuộc tính ĐỐI TƯỢNG (self.sigma...), mỗi Tool một bản riêng.
     """
@@ -154,6 +156,7 @@ class Tool(ABC):
     OLD_FILE_PARAMS: ClassVar[dict[str, Any]] = {}
     ROI_TYPES: ClassVar[tuple[type, ...]] = ()
     ROI_REQUIRED: ClassVar[bool] = False
+    OUTPUTS: ClassVar[tuple[Terminal, ...]] = ()
     _registry: ClassVar[dict[str, type["Tool"]]] = {}
 
     def __init_subclass__(cls, **kw):
@@ -213,6 +216,11 @@ class Tool(ABC):
     def _configure(self) -> None:
         """Lớp con ghi đè: kiểm tra liên quan nhiều tham số + tính sẵn những thứ suy ra từ tham số.
         Được gọi sau mỗi lần tham số đổi."""
+
+    def outputs(self, field: str | None = None) -> tuple[Terminal, ...]:
+        """Đầu ra với tham số hiện tại. Lớp con ghi đè khi đầu ra phụ thuộc tham số (Caliper: chỉ mode "pair" mới có bề rộng).
+        `field` chỉ dùng cho ResultTool."""
+        return self.OUTPUTS
 
     # --- lưu / nạp -------------------------------------------------------------------------------
     def to_dict(self) -> dict:
@@ -299,6 +307,10 @@ class ResultTool(Tool):
 
     def check_sources(self, n: int, field: str | None) -> None:
         """Ném ValueError nếu số nguồn / field không hợp với tham số hiện tại. Gọi lúc dựng Pipeline và lúc chạy."""
+
+    def source_terminals(self, field: str | None) -> tuple[Terminal, ...]:
+        """Các đầu vào, theo đúng thứ tự `sources` của bước."""
+        return ()
 
     def _process(self, image, roi):
         raise ValueError(f"{self.name} đo từ kết quả các bước khác, không chạy trực tiếp trên ảnh: dùng trong Pipeline")

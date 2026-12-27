@@ -30,6 +30,8 @@ Hiệu chuẩn (buổi 18): menu Hiệu chuẩn → tính phép đổi pixel →
 Pipeline. Có hiệu chuẩn thì thanh trạng thái và khung Kết quả hiện thêm mm.
 Cấu hình job (buổi 19): "Lưu job" (Ctrl+Shift+S) ghi Pipeline + thư mục ảnh + kiểu CSV vào một file (io/job_config.py). Khung Pipeline báo
 "chưa lưu" khi nội dung khác file; mở job khác hoặc thoát thì hỏi trước.
+Cây tool (buổi 20): tab "Cây tool" của khung Pipeline (job_tree.py) hiện đầu vào / đầu ra từng bước và dây nối. Chỉ xem. Bảng cũ ở tab bên cạnh;
+chọn ở đâu thì tab kia chọn theo.
 Mở file job (buổi 15): menu nào cũng đi qua open_job_file, tự nhận ra file là Tool + ROI hay Pipeline.
 """
 from __future__ import annotations
@@ -44,7 +46,7 @@ from PySide6.QtGui import QAction, QActionGroup, QColor, QIcon, QKeySequence, QP
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDockWidget,
                                QDoubleSpinBox, QFileDialog,
                                QFormLayout, QGridLayout, QGroupBox, QHeaderView, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
-                               QPushButton, QScrollArea, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+                               QPushButton, QScrollArea, QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
 from ..calibration.pixel_to_mm import Calibration, CalibrationError
 from ..calibration.target import target_graphics
@@ -63,6 +65,7 @@ from . import roi_edit as re_
 from .batch_dialog import BatchDialog
 from .calibration_dialog import CalibrationDialog
 from .image_view import LABEL_MODES, ImageView
+from .job_tree import JobTree
 from .qt_image import gray_to_qimage
 from .profile_plot import ProfilePlot
 from ..core.params import Param
@@ -276,6 +279,10 @@ class StepTable(QTableWidget):
         super().resizeEvent(e)
         self.fit()
 
+    def showEvent(self, e):                    # nằm ở tab ẩn thì điền xong vẫn chưa biết bề rộng thật
+        super().showEvent(e)
+        self.fit()
+
 
 class MainWindow(QMainWindow):
     def __init__(self, ask_unsaved: bool = False):
@@ -428,8 +435,27 @@ class MainWindow(QMainWindow):
         self.pipe_table = StepTable()
         self.pipe_table.itemSelectionChanged.connect(self._pipeline_row_selected)
         self.pipe_table.cellDoubleClicked.connect(lambda *_: self.edit_gauge_dialog())
-        lay.addWidget(self.pipe_table, 1)
-        hint = QLabel("Bấm một dòng: nhãn bước đó trên ảnh có viền trắng và hiện đủ chi tiết. "
+        self.pipe_tree = JobTree()
+        self.pipe_tree.step_selected.connect(self._tree_step_selected)
+        self.pipe_tree.step_activated.connect(lambda _: self.edit_gauge_dialog())
+        tree_tab = QWidget()
+        tl = QVBoxLayout(tree_tab)
+        tl.setContentsMargins(0, 4, 0, 0)
+        row = QHBoxLayout()
+        self.tree_wired = QCheckBox("Chỉ hiện đầu nối có dây")
+        self.tree_wired.toggled.connect(self.pipe_tree.set_wired_only)
+        row.addWidget(self.tree_wired, 1)
+        for text, slot in (("Gập hết", self.pipe_tree.collapseAll), ("Mở hết", self.pipe_tree.expandAll)):
+            b = QPushButton(text)
+            b.clicked.connect(slot)
+            row.addWidget(b)
+        tl.addLayout(row)
+        tl.addWidget(self.pipe_tree, 1)
+        self.pipe_tabs = QTabWidget()
+        self.pipe_tabs.addTab(tree_tab, "Cây tool")
+        self.pipe_tabs.addTab(self.pipe_table, "Bảng kết quả")
+        lay.addWidget(self.pipe_tabs, 1)
+        hint = QLabel("Bấm một dòng: dây của nó đậm lên, nhãn bước đó trên ảnh có viền trắng. "
                       "Bấm đúp dòng Gauge: sửa dung sai. Phím L: đổi kiểu nhãn trên ảnh.")
         hint.setStyleSheet("color: gray")
         hint.setWordWrap(True)
@@ -703,6 +729,8 @@ class MainWindow(QMainWindow):
         self._update_job_label()
         if self.image is not None:
             self.run_pipeline()
+        else:
+            self._fill_pipeline_table(None)          # cây có thêm nút Hiệu chuẩn
         self.statusBar().showMessage("Đã gắn hiệu chuẩn vào Pipeline (chỉ trong bộ nhớ, lưu bằng Pipeline ▸ Lưu job)")
         return True
 
@@ -1131,6 +1159,7 @@ class MainWindow(QMainWindow):
             self.set_calibration(None)            # hiệu chuẩn của job trước, không dính gì tới job này
         self._update_calib_label()
         self.pipe_table.clearSelection()
+        self.view.set_focus_step("")              # job trước có thể có bước trùng tên
         self._fill_pipeline_table(None)
         img = app_paths.resolve_image(job.image)
         self.pipeline_train_image = img           # để báo rõ khi "Train lại" trên ảnh khác
@@ -1190,6 +1219,7 @@ class MainWindow(QMainWindow):
         self.pipe_verdict.setText("—")
         self.pipe_verdict.setStyleSheet("font-size: 16px; font-weight: bold")
         self.pipe_table.setRowCount(0)
+        self.pipe_tree.show_job(None, None)
         self.view.set_graphics([])
 
     def run_pipeline(self) -> PipelineResult | None:
@@ -1286,13 +1316,25 @@ class MainWindow(QMainWindow):
                     item.setToolTip(str(val))
                 self.pipe_table.setItem(i, j, item)
         self.pipe_table.fit()
+        self.pipe_tree.show_job(self.pipeline, res)
+
+    def _tree_step_selected(self, name: str):
+        """Bảng giữ dòng đang chọn (nút "Dung sai…" đọc từ đó); cây chỉ chuyển lời. "" = Ảnh vào / Hiệu chuẩn, không phải một bước."""
+        if name:
+            self.pipe_table.selectRow(self.pipeline.names().index(name))
+        else:
+            self.pipe_table.clearSelection()
+            self.view.set_focus_step("")
 
     def _pipeline_row_selected(self):
         """Hiện chi tiết bước được chọn ở khung Kết quả bên phải (dùng lại bảng của từng Tool)."""
         rows = {i.row() for i in self.pipe_table.selectedItems()}
-        if not rows or self.pipeline_result is None:
+        if not rows:
             return
         name = self.pipe_table.item(min(rows), 0).text()
+        self.pipe_tree.select_step(name)
+        if self.pipeline_result is None:
+            return
         st = self.pipeline_result.steps.get(name)
         if st is None:
             return

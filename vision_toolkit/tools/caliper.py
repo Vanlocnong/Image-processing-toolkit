@@ -29,6 +29,7 @@ import numpy as np
 
 from ..core.params import Param
 from ..core.roi import ROI, RectROI, RotatedRectROI
+from ..core.terminals import NUMBER, Terminal
 from ..core.tool import Graphic, Tool, ToolResult, draw_graphics
 
 DARK_TO_LIGHT = "dark_to_light"
@@ -182,6 +183,10 @@ class CaliperTool(Tool):
     """
     name = "Caliper"
     ROI_TYPES = (RectROI, RotatedRectROI)
+    OUTPUTS = (Terminal("width", NUMBER, unit="px", tip="Bề rộng giữa hai cạnh của cặp được chọn"),)
+    EDGE_OUTPUTS = (Terminal("edges.0.x", NUMBER, unit="px", tip="Cạnh đầu tiên theo chiều quét"),
+                    Terminal("edges.0.y", NUMBER, unit="px", tip="Cạnh đầu tiên theo chiều quét"),
+                    Terminal("edges.0.contrast", NUMBER, tip="Tương phản của cạnh đầu tiên"))
     OLD_FILE_PARAMS = {"subpixel": "parabola"}        # file lưu trước buổi 14: đo ra đúng số cũ
     PARAMS = (
         Param("mode", "choice", "edges", label="Chế độ", choices=("edges", "pair"),
@@ -198,6 +203,9 @@ class CaliperTool(Tool):
         Param("expected_width", "float", None, label="Bề rộng kỳ vọng (px)", minimum=0, maximum=1e5,
               optional=True, tooltip="Chỉ dùng ở mode pair. 0 = không dùng"),
     )
+
+    def outputs(self, field=None):
+        return self.OUTPUTS if self.mode == "pair" else self.EDGE_OUTPUTS
 
     def _process(self, image: np.ndarray, roi: ROI | None) -> ToolResult:
         if roi is None:
