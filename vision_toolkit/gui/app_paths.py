@@ -13,6 +13,7 @@ PyInstaller đặt sys.frozen = True và sys._MEIPASS = thư mục chứa tài n
 from __future__ import annotations
 
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -45,6 +46,15 @@ def user_jobs_dir() -> Path:
     from PySide6.QtCore import QStandardPaths
     docs = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation)
     return Path(docs or Path.home()) / APP_NAME / "jobs"
+
+
+def is_sample_job(path: str | Path) -> bool:
+    """Job mẫu đi kèm phần mềm (buổi 21): bản .exe là mọi thứ trong gói; mã nguồn là file buoi<số>_… / vidu_… trong thư mục jobs,
+    vì ở đó job mẫu nằm chung thư mục với job người dùng tự lưu. Các file mẫu này còn là dữ liệu cho test."""
+    p = Path(path).resolve()
+    if is_frozen():
+        return p.is_relative_to(resource_root().resolve())
+    return p.parent == bundled_jobs_dir().resolve() and re.match(r"(buoi\d+|vidu)_", p.name) is not None
 
 
 def results_dir() -> Path:

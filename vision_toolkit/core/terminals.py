@@ -15,7 +15,7 @@ Kiểu cho phép trả lời "nối được không" trước khi chạy ảnh. 
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 # --- kiểu dữ liệu chạy trên dây ---
@@ -129,7 +129,7 @@ def _pick_output(node: Node, want: str) -> str:
 
 def job_graph(pipeline) -> Graph:
     """Pipeline → các bước với đầu nối và dây. Thứ tự giữ nguyên thứ tự chạy, nên dây luôn đi từ trên xuống."""
-    from .pipeline import FixtureStep, GaugeStep          # pipeline import tool, tool import module này: nạp muộn để khỏi vòng tròn
+    from .pipeline import UNWIRED, FixtureStep, GaugeStep          # pipeline import tool, tool import module này: nạp muộn để khỏi vòng tròn
     nodes: list[Node] = [Node(IMAGE_NODE, "Ảnh vào", "source", "", outputs=(IMAGE_OUT,))]
     links: list[Link] = []
     if any(n in (IMAGE_NODE, CALIB_NODE) for n in pipeline.names()):
@@ -158,12 +158,15 @@ def job_graph(pipeline) -> Graph:
                     connect(CALIB_NODE, CALIB_OUT.name, s.name, CALIB_IN)
             node = Node(s.name, s.name, "gauge", s.tool.name, inputs, s.tool.outputs(s.field))
         else:
-            inputs = (IMAGE_IN,) + ((ROI_IN,) if s.roi is not None else ())
+            lost = s.fixture == UNWIRED            # mất dây (Fixture bị xóa) khác với "đứng yên theo ảnh": phải nối lại
+            inputs = (IMAGE_IN,) + ((replace(ROI_IN, optional=not lost),) if s.roi is not None else ())
             connect(IMAGE_NODE, IMAGE_OUT.name, s.name, IMAGE_IN)
-            if s.fixture is not None:
+            if s.fixture is not None and not lost:
                 connect(s.fixture, "T", s.name, ROI_IN)
             node = Node(s.name, s.name, "tool", s.tool.name, inputs, _with_extra(s.tool.outputs(), extra.get(s.name, [])))
         for term, src in zip(inputs, getattr(s, "sources", ())):
+            if src == UNWIRED:
+                continue
             field = getattr(s, "field", None)
             connect(src, field or _pick_output(done[src], term.type), s.name, term)
         done[s.name] = node

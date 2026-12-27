@@ -190,6 +190,7 @@ class BatchDialog(QDialog):
         try:
             if not text:                          # Path("") là thư mục hiện tại: không được chạy nhầm ở đó
                 raise ValueError("Chưa chọn thư mục ảnh")
+            self.pipeline.check_wired()
             if not self.pipeline.trained:
                 raise ValueError("Pipeline chưa train: mở ảnh train, bấm Train lại trước")
             source = FolderSource(text)

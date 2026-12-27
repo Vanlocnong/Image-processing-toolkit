@@ -151,6 +151,8 @@ class GaugeTool(ResultTool):
         """Đơn vị của số đo, biết trước khi chạy (đầu bảng tổng hợp cần cả khi không ảnh nào đo được)."""
         if self.mode == "angle":
             return "°"
+        if self.mode == "value" and not field:        # chưa nối dây thì chưa biết đo cái gì
+            return ""
         if self.unit == "mm":
             return MM_FIELDS[field.split(".")[-1]] if self.mode == "value" else "mm"
         return _unit_of(field) if self.mode == "value" else "px"

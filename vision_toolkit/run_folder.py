@@ -48,6 +48,7 @@ def main(argv: list[str] | None = None) -> int:
         source = FolderSource(folder)
         run = RunConfig(app_paths.image_ref(Path(folder).absolute()), a.csv or job.run.csv_style or "quoc_te",
                         a.overlay or job.run.overlays or "khong_dat")
+        pipe.check_wired()
         if not pipe.trained:                        # trước khi tạo thư mục kết quả, để không để lại thư mục rỗng
             raise FixtureError("Pipeline chưa train: mở trong viewer, bấm Train lại, rồi lưu")
         out = new_run_dir(a.out or app_paths.results_dir(), pipe.name)
