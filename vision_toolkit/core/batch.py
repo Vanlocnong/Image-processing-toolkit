@@ -72,6 +72,7 @@ def run_batch(pipeline: Pipeline, source, on_item: Callable[[BatchItem, np.ndarr
     """
     if not pipeline.steps:
         raise ValueError("Pipeline chưa có bước nào: mọi ảnh sẽ thành ĐẠT mà không đo gì")
+    pipeline.check_wired()
     if not pipeline.trained:                # báo một lần ở đây thay vì mọi ảnh đều LỖI cùng một lý do
         raise FixtureError("Pipeline chưa train: mở ảnh train, bấm Train lại, rồi lưu job")
     summary = BatchSummary(total=source.total)

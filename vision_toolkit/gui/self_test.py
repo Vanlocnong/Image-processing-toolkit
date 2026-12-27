@@ -204,6 +204,19 @@ def run(report_path: str | Path, screenshot: str | Path | None = None) -> int:
         assert len(t.paths()) == len(t.graph.links) and not t.grab().isNull()
         return f"{len(t.graph.nodes)} nút, {len(t.graph.links)} dây"
 
+    def edit_job():
+        """Sửa job buổi 21: xóa một Fixture thì job phải LỖI (không được đo tiếp với ROI đứng yên), hoàn tác thì ĐẠT lại."""
+        fresh = MainWindow()
+        try:
+            assert fresh.load_pipeline_file(app_paths.bundled_jobs_dir() / "buoi12_do_luong.json")
+            assert fresh.remove_step("fx_mau") and fresh.pipeline_result.verdict != DAT, "xóa Fixture mà vẫn ĐẠT"
+            fresh.undo()
+            assert fresh.pipeline_result.verdict == DAT and not fresh.unsaved_changes(), "hoàn tác không về như cũ"
+            assert not fresh.connect_wire("lo_trai", "pose", "g_song_song", "src0"), "nối được dây sai kiểu"
+            return "xóa, hoàn tác, chặn dây sai kiểu"
+        finally:
+            fresh.close()
+
     def user_dir_writable():
         d = app_paths.user_jobs_dir()
         d.mkdir(parents=True, exist_ok=True)
@@ -230,6 +243,7 @@ def run(report_path: str | Path, screenshot: str | Path | None = None) -> int:
         check("đường dẫn có dấu tiếng Việt", save_unicode)
         check("cấu hình job: mở là chạy được ngay", full_job)
         check("cây tool", tool_tree)
+        check("sửa job trên cây", edit_job)
         check("ghi được vào thư mục người dùng", user_dir_writable)
         check("có đủ ảnh mẫu và icon", lambda: _bundled(root))
         check("không mượn file ngoài gói", self_contained)

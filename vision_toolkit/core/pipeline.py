@@ -39,6 +39,7 @@ import numpy as np
 
 from ..calibration.pixel_to_mm import Calibration, CalibrationError
 from .fixture import Fixture, FixtureError, offset_from_train, pose_from_points, pose_from_result
+from .terminals import FIXTURE_ONE, FIXTURE_TWO, ROI_IN
 from .roi import ROI, AnnulusROI, CircleROI, PolygonROI, RectROI, RotatedRectROI
 from .tool import Graphic, ResultTool, Tool, ToolResult
 from .transform import Transform2D
@@ -50,7 +51,12 @@ COLOR_AXIS_Y = (80, 220, 80)       # trục y của fixture (lục)
 DAT, KHONG_DAT, LOI = "ĐẠT", "KHÔNG ĐẠT", "LỖI"      # kết luận cho cả ảnh: viewer, CSV, tự kiểm tra dùng chung
 
 FORMAT = "vision_toolkit.pipeline"
-VERSION = 3                        # 2 (buổi 12): thêm bước "gauge" · 3 (buổi 18): có hiệu chuẩn mm. Luôn ghi số nhỏ nhất đủ dùng.
+VERSION = 4                        # 2 (buổi 12): thêm bước "gauge" · 3 (buổi 18): có hiệu chuẩn mm · 4 (buổi 21): có đầu vào chưa nối.
+#                                    Luôn ghi số nhỏ nhất đủ dùng.
+
+# Đầu vào CẦN nối mà chưa nối (buổi 21: job đang dựng dở, hoặc bước nguồn vừa bị xóa). Bước đó báo LỖI khi chạy.
+# Khác None ở `ToolStep.fixture`: None là người dùng CHỌN cho ROI đứng yên theo ảnh.
+UNWIRED = ""
 
 
 @dataclass
@@ -58,13 +64,13 @@ class ToolStep:
     name: str
     tool: Tool
     roi: ROI | None = None            # vẽ trên ảnh TRAIN (tọa độ ảnh train)
-    fixture: str | None = None        # tên FixtureStep; None = ROI đứng yên theo ảnh
+    fixture: str | None = None        # tên FixtureStep; None = ROI đứng yên theo ảnh; UNWIRED = mất dây, chờ nối lại
 
 
 @dataclass
 class FixtureStep:
     name: str
-    sources: tuple[str, ...]          # 1 hoặc 2 tên ToolStep phía trên
+    sources: tuple[str, ...]          # 1 hoặc 2 tên ToolStep phía trên (UNWIRED = chưa nối)
     fixture: Fixture = field(default_factory=Fixture)
     axis_length: float = 60.0         # độ dài trục vẽ trên ảnh (px), chỉ để nhìn
 
@@ -73,7 +79,7 @@ class FixtureStep:
 class GaugeStep:
     name: str
     tool: ResultTool                  # GaugeTool (tools/gauge.py); core không import tools, chỉ biết giao diện này
-    sources: tuple[str, ...]          # tên bước phía trên (ToolStep hoặc FixtureStep)
+    sources: tuple[str, ...]          # tên bước phía trên (ToolStep hoặc FixtureStep); UNWIRED = chưa nối
     field: str | None = None          # mode "value": tên kết quả cần lấy, vd. "width"
 
 
@@ -123,8 +129,8 @@ class PipelineResult:
 
     @property
     def success(self) -> bool:
-        """Mọi bước chạy được (không lỗi, không bị bỏ qua)."""
-        return all(s.success for s in self.steps.values())
+        """Mọi bước chạy được (không lỗi, không bị bỏ qua). Job chưa có bước nào thì chưa đo gì, nên không phải là thành công."""
+        return bool(self.steps) and all(s.success for s in self.steps.values())
 
     @property
     def passed(self) -> bool:
@@ -223,7 +229,7 @@ class Pipeline:
             if isinstance(step.tool, ResultTool):
                 raise ValueError(f"{step.name}: {step.tool.name} đo từ kết quả bước khác, thêm bằng add_gauge")
             step.tool.check_roi(step.roi)
-            if step.fixture is not None and not isinstance(self._get(step.fixture), FixtureStep):
+            if step.fixture not in (None, UNWIRED) and not isinstance(self._get(step.fixture), FixtureStep):
                 raise ValueError(f"{step.name}: {step.fixture!r} không phải bước Fixture")
             if step.fixture is not None and step.roi is None:
                 raise ValueError(f"{step.name}: dùng fixture thì cần ROI (không có ROI thì không có gì để dời)")
@@ -231,17 +237,20 @@ class Pipeline:
             if len(step.sources) not in (1, 2):
                 raise ValueError(f"{step.name}: Fixture cần 1 hoặc 2 nguồn, nhận {len(step.sources)}")
             for src in step.sources:
-                if not isinstance(self._get(src), ToolStep):
+                if src != UNWIRED and not isinstance(self._get(src), ToolStep):
                     raise ValueError(f"{step.name}: nguồn {src!r} không phải một bước Tool")
         elif isinstance(step, GaugeStep):
             if not isinstance(step.tool, ResultTool):
                 raise TypeError(f"{step.name}: add_gauge cần GaugeTool, nhận {type(step.tool).__name__}")
             try:
-                step.tool.check_sources(len(step.sources), step.field)
+                if UNWIRED not in step.sources:
+                    step.tool.check_sources(len(step.sources), step.field)
+                elif step.field or len(step.sources) != len(step.tool.source_terminals(None)):
+                    raise ValueError(f"số đầu vào không khớp kiểu đo: {step.sources}, field = {step.field!r}")
             except ValueError as exc:
                 raise ValueError(f"{step.name}: {exc}") from None
             for src in step.sources:
-                if isinstance(self._get(src), GaugeStep):
+                if src != UNWIRED and isinstance(self._get(src), GaugeStep):
                     raise ValueError(f"{step.name}: nguồn {src!r} là Gauge, cần bước Tool hoặc Fixture")
         else:
             raise TypeError(f"Bước phải là ToolStep, FixtureStep hoặc GaugeStep, nhận {type(step).__name__}")
@@ -263,7 +272,25 @@ class Pipeline:
 
     @property
     def trained(self) -> bool:
-        return all(s.fixture.trained for s in self.steps if isinstance(s, FixtureStep))
+        return not self.untrained()
+
+    def untrained(self) -> list[str]:
+        return [s.name for s in self.steps if isinstance(s, FixtureStep) and not s.fixture.trained]
+
+    def unwired(self) -> list[tuple[str, str]]:
+        """(tên bước, nhãn đầu vào) của mọi đầu vào cần nối mà chưa nối. Rỗng = job đủ dây."""
+        out = []
+        for s in self.steps:
+            if isinstance(s, ToolStep):
+                out += [(s.name, ROI_IN.text)] if s.fixture == UNWIRED else []
+            else:
+                out += [(s.name, label) for label in _missing_inputs(s)]
+        return out
+
+    def check_wired(self) -> None:
+        missing = self.unwired()
+        if missing:
+            raise ValueError("Job chưa nối xong: " + "; ".join(f"{n} thiếu {label!r}" for n, label in missing))
 
     # --- chạy ------------------------------------------------------------------------------------
     def train(self, image: np.ndarray) -> PipelineResult:
@@ -274,7 +301,7 @@ class Pipeline:
         """
         old = {s.name: s.fixture.train_pose for s in self.steps if isinstance(s, FixtureStep)}
         try:
-            res = self._run(image, training=True)
+            res = self._run(image, training=frozenset(old))
             bad = [s for s in res.steps.values() if s.kind == "fixture" and not s.success]
             if bad:
                 raise FixtureError(f"Không train được Fixture {bad[0].name}: {bad[0].result.message}")
@@ -285,12 +312,26 @@ class Pipeline:
                     s.fixture.train_pose = old[s.name]
             raise
 
-    def run(self, image: np.ndarray) -> PipelineResult:
-        if not self.trained:
-            raise FixtureError("Pipeline chưa train: gọi train(ảnh_train) trước (hoặc nạp file có train_pose)")
-        return self._run(image, training=False)
+    def train_missing(self, image: np.ndarray) -> dict[str, str]:
+        """Chỉ train những Fixture chưa có pose_train (vừa thêm, vừa đổi nguồn). Fixture đã train giữ nguyên.
+        Trả về {tên: lý do} của những Fixture vẫn chưa train được. `image` phải là ẢNH TRAIN của job."""
+        todo = frozenset(self.untrained())
+        if not todo:
+            return {}
+        res = self._run(image, training=todo)
+        return {n: res.steps[n].result.message for n in self.untrained()}
 
-    def _run(self, image: np.ndarray, training: bool) -> PipelineResult:
+    def run(self, image: np.ndarray, partial: bool = False) -> PipelineResult:
+        """partial=True: chạy cả job đang dựng dở (viewer). Bước chưa nối / Fixture chưa train báo LỖI riêng bước đó, nên cả
+        job không bao giờ ĐẠT. Mặc định thì từ chối chạy: lên dây chuyền phải là job hoàn chỉnh."""
+        if not partial:
+            self.check_wired()
+            if not self.trained:
+                raise FixtureError("Pipeline chưa train: gọi train(ảnh_train) trước (hoặc nạp file có train_pose)")
+        return self._run(image)
+
+    def _run(self, image: np.ndarray, training: frozenset[str] = frozenset()) -> PipelineResult:
+        """training: tên các Fixture lấy tư thế đo được ở lần chạy này làm pose_train."""
         t0 = time.perf_counter()
         done: dict[str, StepResult] = {}
         calib_error = ""                              # ảnh khác cỡ lúc hiệu chuẩn: chỉ các phép đo mm lỗi, phép đo px vẫn chạy
@@ -303,7 +344,7 @@ class Pipeline:
             if isinstance(step, ToolStep):
                 done[step.name] = self._run_tool(step, image, done)
             elif isinstance(step, FixtureStep):
-                done[step.name] = self._run_fixture(step, done, training)
+                done[step.name] = self._run_fixture(step, done, step.name in training)
             else:
                 done[step.name] = self._run_gauge(step, done, self.calibration, calib_error)
         return PipelineResult(done, (time.perf_counter() - t0) * 1000)
@@ -312,6 +353,10 @@ class Pipeline:
     def _run_tool(step: ToolStep, image: np.ndarray, done: dict[str, StepResult]) -> StepResult:
         if step.fixture is None:
             return StepResult(step.name, "tool", step.tool.run(image, step.roi), step.roi)
+        if step.fixture == UNWIRED:           # KHÔNG chạy với ROI đứng yên: đo nhầm chỗ mà vẫn có thể ĐẠT
+            r = ToolResult(step.tool.name, success=False,
+                           message=f"Chưa nối {ROI_IN.text!r}")
+            return StepResult(step.name, "tool", r)
         fx = done[step.fixture]
         if not fx.success:
             r = ToolResult(step.tool.name, success=False,
@@ -325,6 +370,8 @@ class Pipeline:
     def _run_fixture(step: FixtureStep, done: dict[str, StepResult], training: bool) -> StepResult:
         t0 = time.perf_counter()
         try:
+            if UNWIRED in step.sources:
+                raise FixtureError(_unwired_text(step))
             for n in step.sources:                  # nguồn bị bỏ qua / lỗi: báo rõ là do nguồn nào
                 if done[n].skipped:
                     raise FixtureError(f"nguồn {n!r} bị bỏ qua (Fixture phía trên lỗi)")
@@ -353,6 +400,9 @@ class Pipeline:
     def _run_gauge(step: GaugeStep, done: dict[str, StepResult], calib: Calibration | None = None,
                    calib_error: str = "") -> StepResult:
         """Nguồn nào không có kết quả ⇒ BỎ QUA. Nguồn KHÔNG ĐẠT (passed=False) vẫn đo được nên vẫn gauge."""
+        if UNWIRED in step.sources:
+            r = ToolResult(step.tool.name, success=False, message=_unwired_text(step))
+            return StepResult(step.name, "gauge", r, sources=step.sources)
         for n in step.sources:
             if not done[n].success:
                 why = "bị bỏ qua" if done[n].skipped else f"lỗi: {done[n].result.message}"
@@ -382,6 +432,8 @@ class Pipeline:
         d = {"format": FORMAT, "version": version, "name": self.name, "steps": steps}
         if self.calibration is not None or any(isinstance(s, GaugeStep) and s.tool.needs_calibration for s in self.steps):
             d["version"] = 3
+        if self.unwired():
+            d["version"] = 4
         if self.calibration is not None:
             d["calibration"] = self.calibration.to_dict()
         return d
@@ -414,6 +466,18 @@ class Pipeline:
 
     def __repr__(self) -> str:
         return f"Pipeline({self.name!r}, {len(self.steps)} bước: {', '.join(self.names())})"
+
+
+def _missing_inputs(step: FixtureStep | GaugeStep) -> list[str]:
+    if isinstance(step, GaugeStep):
+        terms = step.tool.source_terminals(step.field)
+    else:
+        terms = FIXTURE_ONE if len(step.sources) == 1 else FIXTURE_TWO
+    return [t.text for t, src in zip(terms, step.sources) if src == UNWIRED]
+
+
+def _unwired_text(step: FixtureStep | GaugeStep) -> str:
+    return "Chưa nối " + ", ".join(repr(t) for t in _missing_inputs(step))
 
 
 # --- nét vẽ --------------------------------------------------------------------------------------
