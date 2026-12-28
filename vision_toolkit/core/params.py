@@ -32,6 +32,8 @@ class Param:
     optional   cho phép None = "không dùng / tự động". Khi đó GUI hiện chữ `none_text` ở giá trị `minimum`,
                nên với tham số optional, `minimum` là "chỗ của None" và giá trị thật phải LỚN HƠN minimum.
     hidden     không hiện trên viewer (tham số kỹ thuật: seed, số vòng RANSAC...), vẫn lưu vào JSON.
+    used_when  (tên tham số khác, giá trị): chỉ có tác dụng khi tham số kia mang giá trị đó. Nối số đo vào một tham số đang
+               không có tác dụng thì bị từ chối (buổi 22): dây có mà không ăn thua gì là thứ khó tìm nhất.
     label, tooltip, step, decimals, none_text : chỉ dùng cho GUI.
     """
     name: str
@@ -47,6 +49,7 @@ class Param:
     decimals: int = 2
     tooltip: str = ""
     none_text: str = "Không dùng"
+    used_when: tuple = ()
 
     def __post_init__(self):
         if self.kind not in KINDS:
@@ -55,6 +58,11 @@ class Param:
             raise ValueError(f"Param {self.name}: kind 'choice' cần choices")
         # Mặc định cũng phải hợp lệ: bắt lỗi khai báo ngay khi import module, không đợi tới lúc chạy.
         self.validate(self.default)
+
+    @property
+    def linkable(self) -> bool:
+        """Nhận được số đo từ bước khác (buổi 22)."""
+        return self.kind in ("float", "int") and not self.hidden
 
     def validate(self, value: Any) -> Any:
         """Kiểm tra + ép kiểu. Trả về giá trị đã chuẩn hóa, sai thì ValueError (thông báo có tên tham số).

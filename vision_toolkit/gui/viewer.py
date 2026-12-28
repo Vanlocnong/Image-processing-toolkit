@@ -34,12 +34,16 @@ Cây tool (buổi 20): tab "Cây tool" của khung Pipeline (job_tree.py) hiện
 chọn ở đâu thì tab kia chọn theo.
 Sửa job (buổi 21): thêm / xóa / đổi thứ tự / đổi tên bước, kéo dây ngay trên cây. Luật nằm ở core/job_edit.py; viewer gói mỗi lần sửa bằng
 _edit: nhớ để hoàn tác (Ctrl+Z) → sửa → train Fixture vừa đổi nguồn → chạy lại. Tool mới lấy từ bảng điều khiển bên phải.
+Số đo vào tham số + [Outputs] (buổi 22): cây gửi yêu cầu, ParamLinkDialog (link_dialog.py) hỏi hệ số và giới hạn, job_edit nối.
+Sửa tool đã nằm trong job (buổi 22): đưa tool + ROI của bước đó lên bảng điều khiển bên phải (StepEdit), chỉnh thử, rồi Áp dụng. ROI hiện theo ảnh đang
+mở nhưng luôn lưu theo ảnh train. Trong lúc sửa, job không đổi cho tới khi bấm Áp dụng.
 Mở file job (buổi 15): menu nào cũng đi qua open_job_file, tự nhận ra file là Tool + ROI hay Pipeline.
 """
 from __future__ import annotations
 
 import copy
 import sys
+from dataclasses import dataclass
 from html import escape
 from pathlib import Path
 
@@ -61,7 +65,9 @@ from ..io.job_file import CALIBRATION, PIPELINE, job_kind
 from ..io.job_config import Job, RunConfig, changed_parts, load_job, save_job
 from ..io.tool_file import load_tool, save_tool
 from ..core import job_edit
-from ..core.pipeline import DAT, LOI, FixtureStep, GaugeStep, Pipeline, PipelineResult, ToolStep
+from ..core.links import ParamLink
+from ..core.pipeline import DAT, LOI, UNWIRED, FixtureStep, GaugeStep, Pipeline, PipelineResult, ToolStep
+from ..core.transform import Transform2D
 from ..tools.pattern_match import train_template
 from .. import __version__
 from . import app_paths, crash_log
@@ -70,6 +76,7 @@ from .batch_dialog import BatchDialog
 from .calibration_dialog import CalibrationDialog
 from .image_view import LABEL_MODES, ImageView
 from .job_tree import JobTree
+from .link_dialog import ParamLinkDialog
 from .qt_image import gray_to_qimage
 from .profile_plot import ProfilePlot
 from ..core.params import Param
@@ -78,6 +85,7 @@ from .tool_registry import GAUGE, PIPELINE_SPECS, TOOLS, ToolSpec, mm_text
 ROOT_DIR = app_paths.resource_root()                  # mã nguồn: thư mục dự án; bản .exe: thư mục _internal
 SAMPLES_DIR = ROOT_DIR / "samples" / "images"
 PLATE_DIR = ROOT_DIR / "samples" / "plate"          # ảnh tấm chi tiết cho Pipeline + Fixture (buổi 11)
+LIGHT_DIR = ROOT_DIR / "samples" / "anh_sang"       # cùng tấm đó, đèn mạnh yếu khác nhau (buổi 22)
 SFR_DIR = ROOT_DIR / "samples" / "sfr"              # chart cạnh nghiêng cho MTF/SFR (buổi 17)
 CALIB_DIR = ROOT_DIR / "samples" / "calib"          # tấm mẫu + chi tiết đo bằng mm (buổi 18)
 CALIB_FILTER = "Hiệu chuẩn (*.json);;Tất cả (*)"
@@ -259,6 +267,25 @@ class RoiEditor(QGroupBox):
         self.view.set_roi(re_.snap_rect(shape) if shape.kind == re_.RECT else shape)
 
 
+@dataclass
+class StepEdit:
+    """Một bước tool đang được sửa trên bảng điều khiển.
+
+    roi_train   ROI hiện tại của lần sửa, tọa độ ảnh train
+    moved       người dùng đã đổi ROI (ở ảnh này hoặc ảnh trước đó trong cùng lần sửa)
+    T           phép dời ảnh train → ảnh đang mở; None = trùng nhau
+    why         khác rỗng: trên ảnh đang mở không đặt được ROI, vì sao
+    shape, form, template   đúng như lúc vừa đưa lên bảng, để biết người dùng đổi gì"""
+    step: ToolStep
+    roi_train: object
+    template: object = None
+    moved: bool = False
+    T: Transform2D | None = None
+    why: str = ""
+    shape: object = None
+    form: dict | None = None
+
+
 class AddToolDialog(QDialog):
     """Tên bước mới và ROI đi theo Fixture nào. Tool, tham số, ROI lấy nguyên từ bảng điều khiển."""
 
@@ -349,6 +376,8 @@ class MainWindow(QMainWindow):
         self.run_config = RunConfig()
         self.job_notes: dict = {}
         self._saved_job: dict | None = None              # nội dung lúc mở / lưu gần nhất, để biết có gì chưa lưu
+        self.result_image: np.ndarray | None = None      # pipeline_result là của ảnh nào (tắt "Tự chạy" thì có thể là ảnh trước)
+        self.editing: StepEdit | None = None             # bước đang sửa trên bảng điều khiển (buổi 22)
         self.history = job_edit.History(self._job_state, self._restore_job_state)      # hoàn tác (buổi 21)
 
         self.view = ImageView()
@@ -369,6 +398,24 @@ class MainWindow(QMainWindow):
     def _build_panel(self):
         panel = QWidget()
         lay = QVBoxLayout(panel)
+
+        self.edit_box = QGroupBox("Đang sửa bước")
+        self.edit_box.setStyleSheet("QGroupBox { font-weight: bold; border: 2px solid #B26A00; margin-top: 8px; padding-top: 8px }"
+                                    "QGroupBox::title { subcontrol-origin: margin; left: 8px; color: #B26A00 }")
+        el = QVBoxLayout(self.edit_box)
+        self.edit_note = QLabel()
+        self.edit_note.setWordWrap(True)
+        el.addWidget(self.edit_note)
+        row = QHBoxLayout()
+        self.edit_apply = QPushButton("Áp dụng vào job")
+        self.edit_apply.clicked.connect(self.apply_step_edit)
+        self.edit_cancel = QPushButton("Thôi")
+        self.edit_cancel.clicked.connect(self.cancel_step_edit)
+        row.addWidget(self.edit_apply, 1)
+        row.addWidget(self.edit_cancel)
+        el.addLayout(row)
+        self.edit_box.hide()
+        lay.addWidget(self.edit_box)
 
         box = QGroupBox("Tool")
         bl = QVBoxLayout(box)
@@ -475,10 +522,15 @@ class MainWindow(QMainWindow):
         lay.addWidget(self.pipe_verdict)
         self.pipe_table = StepTable()
         self.pipe_table.itemSelectionChanged.connect(self._pipeline_row_selected)
-        self.pipe_table.cellDoubleClicked.connect(lambda *_: self.edit_gauge_dialog())
+        self.pipe_table.cellDoubleClicked.connect(lambda row, _: self.activate_step(self.pipeline.steps[row].name))
         self.pipe_tree = JobTree()
         self.pipe_tree.step_selected.connect(self._tree_step_selected)
-        self.pipe_tree.step_activated.connect(lambda _: self.edit_gauge_dialog())
+        self.pipe_tree.step_activated.connect(self.activate_step)
+        self.pipe_tree.edit_requested.connect(self.begin_step_edit)
+        self.pipe_tree.param_requested.connect(self.link_param_dialog)
+        self.pipe_tree.output_requested.connect(self.add_output)
+        self.pipe_tree.output_rename_requested.connect(self.rename_output_dialog)
+        self.pipe_tree.output_move_requested.connect(self.move_output)
         self.pipe_tree.connect_requested.connect(self.connect_wire)
         self.pipe_tree.disconnect_requested.connect(self.disconnect_wire)
         self.pipe_tree.move_requested.connect(self.move_step)
@@ -523,7 +575,7 @@ class MainWindow(QMainWindow):
         self.pipe_tabs.addTab(self.pipe_table, "Bảng kết quả")
         lay.addWidget(self.pipe_tabs, 1)
         hint = QLabel("Kéo từ đầu ra (xanh) tới đầu vào (tím): nối dây. Kéo dòng tên bước: đổi thứ tự. Chuột phải: mọi thao tác khác. "
-                      "Bấm đúp dòng Gauge: sửa dung sai. Phím L: đổi kiểu nhãn trên ảnh.")
+                      "Bấm đúp tool: sửa tham số và ROI; bấm đúp Gauge: sửa dung sai. Phím L: đổi kiểu nhãn trên ảnh.")
         hint.setStyleSheet("color: gray")
         hint.setWordWrap(True)
         lay.addWidget(hint)
@@ -541,7 +593,8 @@ class MainWindow(QMainWindow):
             sm = m.addMenu("Ảnh mẫu")
             for f in sorted(SAMPLES_DIR.glob("*.png")):
                 sm.addAction(f.name, lambda f=f: self.open_image(f))
-            for folder, title in ((PLATE_DIR, "Tấm chi tiết (buổi 11)"), (SFR_DIR, "Chart đo MTF (buổi 17)")):
+            for folder, title in ((PLATE_DIR, "Tấm chi tiết (buổi 11)"), (LIGHT_DIR, "Tấm chi tiết, đèn mạnh yếu (buổi 22)"),
+                                  (SFR_DIR, "Chart đo MTF (buổi 17)")):
                 if folder.is_dir():
                     pm = sm.addMenu(title)
                     for f in sorted(folder.glob("*.png")):
@@ -658,12 +711,17 @@ class MainWindow(QMainWindow):
         return True
 
     def set_image(self, image: np.ndarray, path: Path | None = None):
+        if self.editing is not None:
+            self._hold_edit_roi()                    # ROI đang vẽ theo ảnh cũ: đổi về tọa độ ảnh train trước khi ảnh cũ mất
         self.image, self.path = image, path
         self.view.set_image(image)
         h, w = image.shape
         name = path.name if path else "(ảnh trong bộ nhớ)"
         self.setWindowTitle(f"Vision Toolkit — Viewer — {name}  [{w}×{h}, {image.dtype}]")
         self._clear_result()
+        if self.editing is not None:
+            self._carry_edit_to_new_image()
+            return
         if self.pipeline is not None and self.pipe_auto.isChecked():
             self.run_pipeline()
         elif self.view.roi is not None and self.auto_run.isChecked():
@@ -920,6 +978,8 @@ class MainWindow(QMainWindow):
 
     def load_tool_file(self, path) -> bool:
         """Mở file: chọn tool, điền form, đặt mẫu + ROI. Mọi kiểm tra (tham số, loại ROI) do io/core làm."""
+        if self._edit_in_the_way():
+            return False
         try:
             tool, roi, info = load_tool(path)
             if tool.name not in TOOLS:
@@ -945,15 +1005,7 @@ class MainWindow(QMainWindow):
                 note = f"  ·  CHÚ Ý: ROI vẽ trên {img.name}, đang chạy trên {self._image_name()}"
         self._loading = True
         try:
-            self.tool_combo.setCurrentText(tool.name)          # → _select_tool: form mới, hidden_params = {}
-            spec = self.spec()
-            shown = {p.name for p in spec.params}
-            params = tool.get_params()
-            for name in shown:
-                self.form.set_value(name, params[name])
-            self.hidden_params = {k: v for k, v in params.items() if k not in shown}
-            if spec.trainable:
-                self._set_template(tool.template, None)
+            self._show_tool(tool)
             if use_file_image:
                 self.open_image(img)
             if shape is not None:
@@ -964,6 +1016,18 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Đã mở {tool.name} từ {path}{note}")
         self._maybe_run()
         return True
+
+    def _show_tool(self, tool):
+        """Đưa tool lên bảng điều khiển: loại tool, tham số, mẫu. Gọi khi _loading = True để không chạy lại sau từng ô."""
+        self.tool_combo.setCurrentText(tool.name)              # → _select_tool: form mới, hidden_params = {}
+        spec = self.spec()
+        shown = {p.name for p in spec.params}
+        params = tool.get_params()
+        for name in shown:
+            self.form.set_value(name, params[name])
+        self.hidden_params = {k: v for k, v in params.items() if k not in shown}
+        if spec.trainable:
+            self._set_template(tool.template, None)
 
     def _image_name(self) -> str:
         return self.path.name if self.path else "ảnh trong bộ nhớ"
@@ -1078,6 +1142,8 @@ class MainWindow(QMainWindow):
         if self.pipeline is None:
             self.statusBar().showMessage("Chưa có Pipeline để lưu")
             return
+        if self._edit_in_the_way():
+            return
         name = self.job_path.name if self.job_path else f"{self.pipeline.name}.json"
         if self.job_path is not None and app_paths.is_sample_job(self.job_path):
             name = f"{self.job_path.stem}_cua_toi.json"
@@ -1111,6 +1177,8 @@ class MainWindow(QMainWindow):
         if self.pipeline is None:
             self.statusBar().showMessage("Chưa có Pipeline để lưu")
             return False
+        if self._edit_in_the_way():
+            return False
         if self.job_path is None or app_paths.is_sample_job(self.job_path):
             return bool(self.save_pipeline_dialog())
         return self.save_pipeline_file(self.job_path)
@@ -1119,7 +1187,8 @@ class MainWindow(QMainWindow):
         """Phần nào của job khác với file. Rỗng = không có gì để mất."""
         if self.pipeline is None or self._saved_job is None:
             return []
-        return changed_parts(self._saved_job, self._job().to_dict())
+        doing = [f"bước {self.editing.step.name} đang sửa, chưa Áp dụng"] if self._edit_dirty() else []
+        return changed_parts(self._saved_job, self._job().to_dict()) + doing
 
     def confirm_leave_job(self) -> bool:
         """Gọi trước khi bỏ job đang mở. True = đi tiếp được (không có gì chưa lưu, đã lưu xong, hoặc người dùng chọn bỏ)."""
@@ -1206,6 +1275,8 @@ class MainWindow(QMainWindow):
 
     def apply_gauge(self, name: str, params: dict) -> bool:
         """Áp dung sai mới rồi chạy lại Pipeline. Sai (âm, cả hai phía đều không giới hạn) ⇒ báo lỗi, giữ giá trị cũ."""
+        if self._edit_in_the_way():
+            return False
         step = self.pipeline.step(name)
 
         def change():
@@ -1233,6 +1304,7 @@ class MainWindow(QMainWindow):
         if not self.confirm_leave_job():
             self.statusBar().showMessage("Đã hủy mở job")
             return False
+        self._end_edit()
         self._leave_batch_dialog()
         pipe = job.pipeline
         self.pipeline, self.pipeline_result = pipe, None
@@ -1294,6 +1366,7 @@ class MainWindow(QMainWindow):
     def close_pipeline(self):
         if not self.confirm_leave_job():
             return
+        self._end_edit()
         self._leave_batch_dialog()
         self.pipeline, self.pipeline_result, self.pipeline_train_image = None, None, None
         self.history.clear()
@@ -1319,6 +1392,7 @@ class MainWindow(QMainWindow):
         if not self.pipeline.steps:
             self.statusBar().showMessage("Job chưa có bước nào: bấm Thêm bước")
             return None
+        self.result_image = self.image
         res = self.pipeline.run(self.image, partial=True)      # job dựng dở vẫn chạy: chỗ chưa nối báo LỖI riêng chỗ đó
         self.pipeline_result = res
         self._fill_pipeline_table(res)
@@ -1333,6 +1407,8 @@ class MainWindow(QMainWindow):
         """Đo lại pose_train của mọi Fixture trên ảnh đang mở (ROI giữ nguyên tọa độ: ảnh này phải giống ảnh train)."""
         if self.pipeline is None or self.image is None:
             self.statusBar().showMessage("Cần mở Pipeline và ảnh trước")
+            return False
+        if self._edit_in_the_way():
             return False
         try:
             self.history.run("train lại", self._train_here)
@@ -1374,16 +1450,19 @@ class MainWindow(QMainWindow):
 
     def _job_state(self):
         """Bản sao SÂU: dung sai và tư thế train nằm trong đối tượng sửa tại chỗ, chép nông thì "trạng thái cũ" cũng đổi theo."""
-        return copy.deepcopy(self.pipeline.steps), self.pipeline_train_image
+        return copy.deepcopy(self.pipeline.steps), list(self.pipeline.outputs), self.pipeline_train_image
 
     def _restore_job_state(self, state):
-        self.pipeline.steps, self.pipeline_train_image = state
+        steps, outputs, self.pipeline_train_image = state
+        self.pipeline.steps, self.pipeline.outputs = steps, list(outputs)
 
     def _refused(self, why: str):
         self.statusBar().showMessage(f"Không được: {why}")
 
     def _edit(self, label: str, change, select: str | None = None, box: bool = False) -> bool:
         """Mọi lần sửa job đi qua đây. select = bước chọn sau khi sửa (None = giữ bước đang chọn, "" = không chọn bước nào)."""
+        if self._edit_in_the_way():
+            return False
         keep = self.pipe_tree.current_step() if select is None else select
         note = []
 
@@ -1425,6 +1504,8 @@ class MainWindow(QMainWindow):
         self._time_travel(self.history.redo, "Đã làm lại", "Không còn gì để làm lại")
 
     def _time_travel(self, go, done: str, nothing: str):
+        if self._edit_in_the_way():
+            return
         keep = self.pipe_tree.current_step()
         label = go()
         if not label:
@@ -1436,6 +1517,7 @@ class MainWindow(QMainWindow):
     def new_job(self) -> bool:
         if not self.confirm_leave_job():
             return False
+        self._end_edit()
         self._leave_batch_dialog()
         if self.calib_from_job:
             self.set_calibration(None)
@@ -1580,6 +1662,224 @@ class MainWindow(QMainWindow):
     def disconnect_wire(self, dst: str, dst_in: str) -> bool:
         return self._edit(f"bỏ dây vào {dst}", lambda: job_edit.disconnect(self.pipeline, dst, dst_in))
 
+    # --- số đo vào tham số, [Outputs] (buổi 22) ---
+
+    def link_param_dialog(self, src: str, src_out: str, dst: str, param: str) -> bool:
+        """Từ cây: thả một số vào một tool (src có sẵn), hoặc bấm đúp / chuột phải ở phía nhận (src rỗng)."""
+        if self._edit_in_the_way():
+            return False
+        dlg = ParamLinkDialog(self.pipeline, self.pipeline_result, dst, param, (src, src_out) if src else None, self)
+        if dlg.exec() != QDialog.DialogCode.Accepted or dlg.link is None:
+            return False
+        if dlg.link in self.pipeline.step(dst).links:
+            return True
+        return self.link_param(dst, dlg.link)
+
+    def link_param(self, dst: str, link: ParamLink) -> bool:
+        return self._edit(f"nối {link.source} ▸ {link.output} vào {dst}", lambda: job_edit.link_param(self.pipeline, dst, link), dst, box=True)
+
+    def add_output(self, src: str, src_out: str) -> bool:
+        return self._edit(f"đưa {src} ▸ {src_out} vào [Outputs]",
+                          lambda: f"Tên cột: {job_edit.add_output(self.pipeline, src, src_out)}")
+
+    def rename_output_dialog(self, name: str):
+        new, ok = QInputDialog.getText(self, "Đổi tên cột", "Tên mới (tên cột trong ket_qua.csv):", text=name)
+        if ok:
+            self.rename_output(name, new)
+
+    def rename_output(self, name: str, new: str) -> bool:
+        if new.strip() == name:
+            return True
+        return self._edit(f"đổi tên cột {name} thành {new.strip()}", lambda: job_edit.rename_output(self.pipeline, name, new), box=True)
+
+    def move_output(self, name: str, by: int) -> bool:
+        return self._edit(f"đổi chỗ cột {name}", lambda: job_edit.move_output(self.pipeline, name, by))
+
+    # --- sửa tool đã nằm trong job (buổi 22) ---
+
+    def activate_step(self, name: str):
+        """Bấm đúp một bước: Gauge mở dung sai, tool lên bảng điều khiển để sửa."""
+        step = self.pipeline.step(name)
+        if isinstance(step, ToolStep):
+            self.begin_step_edit(name)
+        elif isinstance(step, GaugeStep):
+            self.edit_gauge_dialog()
+
+    def begin_step_edit(self, name: str) -> bool:
+        if self._edit_in_the_way():
+            return False
+        step = self.pipeline.step(name)
+        why = ""
+        if self.image is None:
+            why = "mở ảnh trước, vì ROI phải chỉnh trên ảnh"
+        elif step.tool.name not in TOOLS:
+            why = f"viewer chưa có bảng tham số cho {step.tool.name}"
+        elif step.roi is not None:
+            try:
+                re_.RoiShape.from_roi(step.roi)
+            except TypeError as exc:
+                why = str(exc)
+        if why:
+            self._refused(why)
+            return False
+        if self.result_image is not self.image or self.pipeline_result is None:
+            self.run_pipeline()                      # cần biết vật đang nằm đâu trên đúng ảnh này
+        self.editing = e = StepEdit(step, step.roi)
+        self._loading = True
+        try:
+            self._show_tool(step.tool)
+            e.template = self.template if self.spec().trainable else None
+            self._place_edit()
+            e.form = self.form.values()
+        finally:
+            self._loading = False
+        self.tool_combo.setEnabled(False)            # đổi loại tool là bước khác: xóa bước này rồi thêm bước mới
+        self.edit_box.setTitle(f"Đang sửa bước {name}")
+        self.edit_box.show()
+        self._run_edit()
+        self.statusBar().showMessage(f"Sửa {name} ở bảng bên phải rồi bấm Áp dụng vào job. Job chưa đổi gì")
+        return True
+
+    def _place_edit(self):
+        """Đặt ROI của lần sửa lên ảnh đang mở và điền các tham số nhận qua dây. Không đặt được thì để trống và nói vì sao."""
+        e = self.editing
+        e.T, e.why = self._train_to_here(e.step)
+        shape = None
+        if e.roi_train is not None and not e.why:
+            roi = e.roi_train if e.T is None else e.roi_train.transformed(e.T)
+            if e.step.tool.accepts(type(roi)):
+                shape = re_.RoiShape.from_roi(roi)
+            else:
+                e.why = f"{e.step.tool.name} không nhận ROI xoay, mà vật trên ảnh này đã xoay so với ảnh train"
+        if shape is not None:
+            self.roi_editor.set_kind(shape.kind)
+        self.view.set_roi(shape)
+        e.shape = self.view.roi
+        st = self.pipeline_result.steps.get(e.step.name) if self.pipeline_result is not None else None
+        for k in e.step.links:
+            w, got = self.form.widgets[k.param], st.received.get(k.param) if st is not None else None
+            if got is not None:
+                self.form.set_value(k.param, got.value)
+            if e.form is not None:
+                e.form[k.param] = self.form.values()[k.param]
+            w.setEnabled(False)
+            w.setToolTip(f"Nhận qua dây: {k.formula()}. Muốn tự đặt thì bỏ dây trên cây trước")
+        where = "Trên ảnh này chưa đặt được ROI: " + e.why if e.why else \
+            "ROI hiện theo vị trí vật trên ảnh này; khi áp dụng sẽ đổi về ảnh train." if e.T is not None else ""
+        wired = [e.step.tool.param(k.param).label for k in e.step.links]
+        self.edit_note.setText("\n".join(t for t in ("Job chỉ đổi khi bấm Áp dụng.", where, f"Nhận qua dây, không sửa ở đây: {', '.join(wired)}" if wired else "")
+                                         if t))
+
+    def _train_to_here(self, step: ToolStep) -> tuple[Transform2D | None, str]:
+        """(phép dời ROI của bước này từ ảnh train sang ảnh đang mở, vì sao không biết được)."""
+        train = self.pipeline_train_image
+        if step.roi is None or step.fixture is None or train is None or self._is_current(train):
+            return None, ""
+        if step.fixture == UNWIRED:
+            return None, f"bước này chưa nối Fixture. Mở ảnh train {train.name} để sửa"
+        st = self.pipeline_result.steps.get(step.fixture) if self.pipeline_result is not None else None
+        if st is None or not st.success:
+            return None, f"{step.fixture} không đặt được. Mở ảnh train {train.name} để sửa"
+        return st.transform, ""
+
+    def _run_edit(self):
+        if self.editing.why:
+            self._draw_pipeline()
+        elif self.auto_run.isChecked():
+            self.run_tool()
+
+    def _hold_edit_roi(self):
+        """Ghi ROI đang vẽ về tọa độ ảnh train."""
+        e = self.editing
+        if e.why or self.view.roi == e.shape:
+            return
+        roi = self.view.roi.to_roi() if self.view.roi is not None else None
+        e.roi_train = roi if roi is None or e.T is None else roi.transformed(e.T.inverse())
+        e.moved, e.shape = True, self.view.roi
+
+    def _carry_edit_to_new_image(self):
+        """Đổi ảnh giữa lúc đang sửa: chạy job để biết vật nằm đâu, rồi đặt ROI đang sửa theo vật. Nhờ vậy chỉnh một tham số trên nhiều ảnh được."""
+        self.run_pipeline()
+        self._loading = True
+        try:
+            self._place_edit()
+        finally:
+            self._loading = False
+        self._run_edit()
+
+    def _edit_dirty(self) -> bool:
+        e = self.editing
+        return e is not None and (e.moved or self.view.roi != e.shape or self.form.values() != e.form
+                                  or (e.template is not None and self.template is not e.template))
+
+    def _edit_in_the_way(self) -> bool:
+        """Có bước đang sửa dở thì không đụng vào job theo đường khác, nếu không phần sửa dở mất mà không ai hay. Chưa đổi gì thì tự đóng."""
+        if self._edit_dirty():
+            self._refused(f"đang sửa dở {self.editing.step.name}: bấm Áp dụng vào job hoặc Thôi trước")
+            return True
+        self._end_edit()
+        return False
+
+    def apply_step_edit(self) -> bool:
+        e = self.editing
+        if e is None:
+            return False
+        if not self._edit_dirty():
+            self.cancel_step_edit()
+            self.statusBar().showMessage("Không có gì thay đổi")
+            return True
+        name = e.step.name
+        if e.why and self.view.roi is not None:
+            QMessageBox.warning(self, "Chưa áp dụng được", f"ROI vẽ trên ảnh này không quy về ảnh train được: {e.why}")
+            return False
+        self._hold_edit_roi()
+        wired = {k.param for k in e.step.links}
+        # chỉ lấy ô người dùng đổi: ô số làm tròn theo số lẻ hiển thị, lấy hết thì tham số không ai đụng tới cũng bị làm tròn
+        changed = {k: v for k, v in self.form.values().items() if v != e.form[k] and k not in wired}
+        try:
+            tool = self.spec().create({**e.step.tool.get_params(), **changed}, template=self.template)
+        except (ValueError, TypeError) as exc:
+            QMessageBox.warning(self, "Tham số không hợp lệ", str(exc))
+            return False
+
+        def change():
+            again = job_edit.replace_tool(self.pipeline, name, tool, e.roi_train)
+            return f"Train lại {', '.join(again)} vì lấy vị trí từ bước này" if again else ""
+        self.editing = None                          # để _edit không tự chặn chính nó
+        if not self._edit(f"sửa {name}", change, name, box=True):
+            self.editing = e
+            return False
+        text = self.statusBar().currentMessage()
+        self._close_edit_panel()
+        self._pipeline_row_selected()
+        self.statusBar().showMessage(text)
+        return True
+
+    def cancel_step_edit(self):
+        if self.editing is not None:
+            name = self.editing.step.name
+            self._end_edit()
+            self._pipeline_row_selected()
+            self.statusBar().showMessage(f"Đã thôi sửa {name}, job giữ nguyên")
+
+    def _end_edit(self):
+        if self.editing is not None:
+            self.editing = None
+            self._close_edit_panel()
+
+    def _close_edit_panel(self):
+        self.edit_box.hide()
+        self.tool_combo.setEnabled(True)
+        for p in self.form.params:
+            self.form.widgets[p.name].setEnabled(True)
+            self.form.widgets[p.name].setToolTip(p.tooltip)
+        self._loading = True
+        try:
+            self.view.set_roi(None)                  # ROI đã nằm trong job; để lại thì hai ROI chồng lên nhau
+        finally:
+            self._loading = False
+        self._draw_pipeline()
+
     def _train_new_fixtures(self) -> str:
         """Fixture vừa thêm hoặc vừa đổi nguồn thì chưa có tư thế train. Tự đo trên ẢNH TRAIN của job (không phải ảnh đang mở),
         Fixture khác giữ nguyên. Trả về câu báo nếu còn Fixture chưa train được."""
@@ -1633,6 +1933,8 @@ class MainWindow(QMainWindow):
                 tool = "Fixture ← " + ", ".join(s or "chưa nối" for s in step.sources) if hasattr(step, "sources") else step.tool.name
             if hasattr(step, "fixture") and isinstance(step.fixture, str):
                 tool += f"  [{step.fixture or 'chưa nối'}]"
+            for k in getattr(step, "links", ()):
+                tool += f"  {k.param} ← {k.formula() if k.source else 'chưa nối'}"
             if st is None:
                 status, text, ms, color = "", "", "", None
             else:

@@ -68,7 +68,7 @@ class Job:
 
 # Tên phần trong file → cách gọi cho người dùng, để hộp thoại "chưa lưu" nói rõ cái gì đã đổi
 _PARTS = {"steps": "các bước (dung sai, tham số, tư thế train)", "calibration": "hiệu chuẩn px → mm",
-          "image": "ảnh train", "run": "cách chạy thư mục (thư mục ảnh, kiểu CSV, overlay)", "name": "tên"}
+          "outputs": "mục [Outputs]", "image": "ảnh train", "run": "cách chạy thư mục (thư mục ảnh, kiểu CSV, overlay)", "name": "tên"}
 
 
 def changed_parts(old: dict, new: dict) -> list[str]:

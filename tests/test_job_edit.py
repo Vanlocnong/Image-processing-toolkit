@@ -281,7 +281,7 @@ def test_drop_on_step_name_connects_when_only_one_input_fits(win):
     t = win.pipe_tree
     drag(t, find(t, "lo_phai", "r"), find(t, "g_r_trai"))
     assert win.pipeline.step("g_r_trai").sources == ("lo_phai",)
-    drag(t, find(t, "lo_trai", "r"), find(t, "canh_tren"))
+    drag(t, find(t, "lo_trai", "pose"), find(t, "canh_tren"))             # một SỐ thì từ buổi 22 thả vào đây là nối vào tham số
     assert "không có đầu vào" in win.statusBar().currentMessage()
 
 

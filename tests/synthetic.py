@@ -365,6 +365,25 @@ def plate_gauge_pipeline(train_image: np.ndarray, train_pose=(320.0, 240.0, 0.0)
     return p
 
 
+
+def light_pipeline(train_image: np.ndarray, train_pose=(320.0, 240.0, 0.0)):
+    """plate_gauge_pipeline + ngưỡng soi vết bẩn đi theo độ sáng nền + mục [Outputs] (buổi 22)."""
+    from vision_toolkit.core import RotatedRectROI, job_edit
+    from vision_toolkit.core.links import ParamLink
+    from vision_toolkit.core.pipeline import ToolStep
+    from vision_toolkit.tools import HistogramTool
+
+    p = plate_gauge_pipeline(train_image, train_pose)
+    p.name = "nguong_theo_nen"
+    x, y = (float(v) for v in plate_to_image(train_pose, -70, -10))      # vùng nền luôn sạch, xa dấu F, lỗ và rãnh
+    nen = ToolStep("nen", HistogramTool(), RotatedRectROI(x, y, 70, 40, train_pose[2]), "fx_2lo")
+    job_edit.insert_step(p, nen, p.names().index("vet_ban"))
+    job_edit.link_param(p, "vet_ban", ParamLink("threshold", "nen", "mean", 100, 215, gain=0.84))
+    p.add_output("rong_ranh", "g_rong_ranh", "measured").add_output("kc_hai_lo", "g_kc_2lo", "measured")
+    p.add_output("so_vet", "vet_ban", "count").add_output("do_sang_nen", "nen", "mean")
+    return p
+
+
 # --- Mặt phẳng chụp nghiêng: tấm mẫu hiệu chuẩn + chi tiết biết kích thước mm (buổi 18) ----------------------
 #
 # Camera lỗ kim: điểm (X, Y) mm trên mặt phẳng → xoay (tilt quanh trục Y, pitch quanh trục X, roll) → lùi ra Z mm → chiếu với tiêu cự

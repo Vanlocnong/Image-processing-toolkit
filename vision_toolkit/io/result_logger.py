@@ -3,7 +3,8 @@
 Mỗi lần chạy là MỘT thư mục mới, không bao giờ ghi đè lần trước:
 
     output/ket_qua/20261223_213000_tam_chi_tiet_do/
-        ket_qua.csv     bảng NGANG: mỗi ảnh một dòng, mỗi phép đo (Gauge) một cột        → người xem, lọc trong Excel
+        ket_qua.csv     bảng NGANG: mỗi ảnh một dòng, mỗi số trong mục [Outputs] một cột  → người xem, lọc trong Excel
+                        (job chưa chọn Outputs: mỗi Gauge một cột)
         chi_tiet.csv    bảng DỌC: mỗi con số một dòng (ảnh, bước, đại lượng, giá trị)     → Pivot, pandas, tìm nguyên nhân
         tong_hop.csv    mỗi phép đo một dòng: số ĐẠT, trung bình, σ, nhỏ nhất, lớn nhất
         job.json        bản sao Pipeline đã dùng: sau này còn biết số đo sinh ra từ dung sai nào
@@ -12,6 +13,8 @@ Mỗi lần chạy là MỘT thư mục mới, không bao giờ ghi đè lần t
 Ba nguyên tắc:
     - Không đo được thì để TRỐNG, không ghi 0: số 0 sẽ lẫn vào trung bình mà không ai biết.
     - Cột lấy từ danh sách bước của Pipeline, không lấy từ ảnh đầu tiên: ảnh đầu bị LỖI thì bảng vẫn đủ cột.
+    - Mục [Outputs] chỉ chọn cột (buổi 22). Kết luận, lý do và chi_tiet.csv vẫn tính trên MỌI bước: một phép đo không được chọn mà
+      KHÔNG ĐẠT thì ảnh đó vẫn KHÔNG ĐẠT.
     - Ghi xong mỗi ảnh là đẩy ra đĩa (flush): chương trình tắt đột ngột vẫn còn mọi ảnh đã chạy.
 """
 from __future__ import annotations
@@ -27,7 +30,8 @@ import cv2
 import numpy as np
 
 from ..core.batch import BatchItem
-from ..core.pipeline import DAT, GaugeStep, Pipeline
+from ..core.pipeline import DAT, KHONG_DAT, GaugeStep, Pipeline
+from ..core.terminals import job_graph
 from ..core.tool import draw_graphics
 from .pipeline_file import save_pipeline
 
@@ -86,6 +90,32 @@ def new_run_dir(parent: str | Path, job_name: str, now: datetime | None = None) 
     raise FileExistsError(f"Không tạo được thư mục mới trong {parent}")
 
 
+@dataclass(frozen=True)
+class _Column:
+    """Một cột số đo của ket_qua.csv, cũng là một dòng của tong_hop.csv. gauge: có thì mới có danh nghĩa, giới hạn, số ĐẠT."""
+    name: str
+    step: str
+    output: str
+    unit: str
+    gauge: GaugeStep | None = None
+
+    def read(self, result):
+        """Số đo trên ảnh này, None = không đo được."""
+        st = result.steps.get(self.step) if result is not None else None
+        if st is None or not st.success:
+            return None
+        return st.result["measured"] if self.gauge is not None else result.outputs.get(self.name)
+
+
+def _columns(pipeline: Pipeline) -> list[_Column]:
+    gauges = {s.name: s for s in pipeline.steps if isinstance(s, GaugeStep)}
+    if not pipeline.outputs:
+        return [_Column(n, n, "measured", g.tool.unit_for(g.field), g) for n, g in gauges.items()]
+    graph = job_graph(pipeline)
+    return [_Column(o.name, o.source, o.output, graph.node(o.source).output(o.output).unit,
+                    gauges.get(o.source) if o.output == "measured" else None) for o in pipeline.outputs]
+
+
 @dataclass
 class ResultLogger:
     """Dùng như file: `with ResultLogger(thu_muc, pipeline) as log: run_batch(pipeline, nguon, log.add)`.
@@ -110,13 +140,13 @@ class ResultLogger:
         self.folder = Path(self.folder)
         self.folder.mkdir(parents=True, exist_ok=True)
         self._csv_style = CSV_STYLES[self.style]
-        self._gauges = [s for s in self.pipeline.steps if isinstance(s, GaugeStep)]
-        self._stats = {g.name: _Stats() for g in self._gauges}
+        self._cols = _columns(self.pipeline)
+        self._stats = {c.name: _Stats() for c in self._cols}
         self._files = []
         try:
             save_pipeline(self.folder / "job.json", self.pipeline, extra={"image_source": self.source, "run": self.run})
             self._wide = self._open("ket_qua.csv", ["stt", "thoi_gian", "anh", "ket_luan", "ly_do", "ms"]
-                                    + [g.name for g in self._gauges])
+                                    + [c.name for c in self._cols])
             self._long = self._open("chi_tiet.csv", ["stt", "anh", "buoc", "tool", "trang_thai", "dai_luong", "gia_tri",
                                                      "don_vi", "gioi_han_duoi", "gioi_han_tren", "ghi_chu"])
         except BaseException:
@@ -136,19 +166,18 @@ class ResultLogger:
         """Ghi một ảnh. Gọi trực tiếp từ run_batch(on_item=...)."""
         steps = item.result.steps if item.result is not None else {}
         cells = []
-        for g in self._gauges:
-            st, stats = steps.get(g.name), self._stats[g.name]
-            if st is None or not st.success:
-                stats.missing += 1
-                cells.append(None)
-                continue
-            x = st.result["measured"]
-            stats.add(x)
-            if st.result.passed:
-                stats.passed += 1
-            else:
-                stats.failed += 1
+        for c in self._cols:
+            x, stats = c.read(item.result), self._stats[c.name]
             cells.append(x)
+            if x is None:
+                stats.missing += 1
+                continue
+            ok = x if isinstance(x, bool) else steps[c.step].result.passed if c.gauge is not None else None
+            if not isinstance(x, bool):
+                stats.add(x)
+            if ok is not None:
+                stats.passed += bool(ok)
+                stats.failed += not ok
         now = datetime.now().isoformat(sep=" ", timespec="seconds")
         self._row(self._wide, [item.index, now, item.name, item.verdict, " | ".join(item.reasons),
                                round(item.elapsed_ms, 1), *cells])
@@ -178,10 +207,12 @@ class ResultLogger:
             w = self._writer(f)
             self._row(w, ["phep_do", "don_vi", "danh_nghia", "gioi_han_duoi", "gioi_han_tren", "so_dat", "so_khong_dat",
                           "khong_do_duoc", "trung_binh", "sigma", "nho_nhat", "lon_nhat"])
-            for g in self._gauges:
-                s, (lo, hi) = self._stats[g.name], g.tool.limits()
+            for c in self._cols:
+                s, g = self._stats[c.name], c.gauge
+                nominal, (lo, hi) = (g.tool.nominal, g.tool.limits()) if g else (None, (None, None))
                 has = s.n > 0
-                self._row(w, [g.name, g.tool.unit_for(g.field), g.tool.nominal, lo, hi, s.passed, s.failed, s.missing,
+                judged = g is not None or s.passed + s.failed > 0 or c.output == "passed"       # số thường không có ĐẠT / KHÔNG ĐẠT: để trống, không ghi 0
+                self._row(w, [c.name, c.unit, nominal, lo, hi, s.passed if judged else None, s.failed if judged else None, s.missing,
                               s.mean if has else None, s.sigma, s.low if has else None, s.high if has else None])
 
     # --- file ------------------------------------------------------------------------------------
@@ -208,6 +239,8 @@ class ResultLogger:
     def _cell(self, v) -> str:
         if v is None:
             return ""
+        if isinstance(v, bool):
+            return DAT if v else KHONG_DAT
         if isinstance(v, (float, np.floating)):
             text = f"{v:.{DIGITS}f}".rstrip("0").rstrip(".")
             return ("0" if text == "-0" else text).replace(".", self._csv_style.decimal)
@@ -219,13 +252,15 @@ class ResultLogger:
 
 
 def _quantities(st) -> list[tuple]:
-    """(đại lượng, giá trị, đơn vị, giới hạn dưới, trên) của một bước. Bước lỗi vẫn có một dòng, giá trị trống."""
+    """(đại lượng, giá trị, đơn vị, giới hạn dưới, trên) của một bước. Bước lỗi vẫn có một dòng, giá trị trống.
+    Tham số nhận qua dây ghi trước, tên "nhan:threshold", kèm giới hạn của dây: sau này còn biết ảnh đó đo bằng ngưỡng bao nhiêu."""
     v = st.result.values
+    got = [(f"nhan:{n}", r.value, "", r.low, r.high) for n, r in st.received.items()]
     if not st.success:
-        return [("", None, "", None, None)]
+        return got or [("", None, "", None, None)]
     if st.kind == "gauge":
         return [("measured", v["measured"], v["unit"], v["lower"], v["upper"])]
     rows = [(k, x, "", None, None) for k, x in v.items()
             if isinstance(x, (int, float, np.number)) and not isinstance(x, bool) and math.isfinite(x)]
-    return rows or [("", None, "", None, None)]
+    return got + rows or [("", None, "", None, None)]
 

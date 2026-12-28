@@ -201,7 +201,7 @@ class CaliperTool(Tool):
         Param("max_edges", "int", None, label="Số cạnh tối đa", minimum=0, maximum=1000, optional=True,
               tooltip="0 = không giới hạn"),
         Param("expected_width", "float", None, label="Bề rộng kỳ vọng (px)", minimum=0, maximum=1e5,
-              optional=True, tooltip="Chỉ dùng ở mode pair. 0 = không dùng"),
+              optional=True, used_when=("mode", "pair"), tooltip="Chỉ dùng ở mode pair. 0 = không dùng"),
     )
 
     def outputs(self, field=None):

@@ -14,6 +14,10 @@ Sửa job (buổi 21): cây chỉ PHÁT YÊU CẦU (connect_requested, move_requ
 
     kéo từ dòng đầu ra  → thả vào dòng đầu vào     nối dây (kéo ngược lại cũng được)
     kéo từ dòng tên bước → thả giữa hai bước        đổi thứ tự
+    kéo một số → thả vào TÊN một bước tool          cho tham số của tool đó nhận số này (buổi 22; viewer mở hộp thoại đặt giới hạn)
+    kéo một số → thả vào [Outputs]                  báo số đó ra ngoài
+
+Tham số chỉ hiện trên cây khi đã có dây: Blob có 11 tham số, hiện hết thì cây dài gấp ba mà hầu hết không bao giờ nối.
 """
 from __future__ import annotations
 
@@ -24,12 +28,15 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QHeaderView, QMenu, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTreeWidget,
                                QToolTip, QTreeWidgetItem)
 
-from ..core.job_edit import connect_error, move_error, move_range
+from ..core.job_edit import connect_error, move_error, move_range, output_error, param_error
+from ..core.links import fmt
 from ..core.pipeline import PipelineResult, ToolStep
-from ..core.terminals import (BOOL, IMAGE, NUMBER, ROI_IN, TRANSFORM, TYPE_LABELS, Graph, Link, Node, Terminal, job_graph, read_output)
+from ..core.terminals import (BOOL, IMAGE, NUMBER, OUTPUT_IN, OUTPUTS_NODE, PARAM_IN, ROI_IN, TRANSFORM, TYPE_LABELS, Graph, Link, Node, Terminal, job_graph, read_output)
 from ..core.fixture import offset_from_train
 
 NODE, TERM, IS_INPUT = (Qt.ItemDataRole.UserRole + i for i in range(3))
+STEP_KINDS = ("tool", "fixture", "gauge")       # còn lại: "source" (Ảnh vào, Hiệu chuẩn) và "outputs", không phải bước chạy
+NEW = "+"                                      # thả vào dòng tên để tạo đầu nối mới, chứ không phải vào một đầu nối có sẵn
 ROW_H, ARROW_W, GAP, LANE_W = 21, 22, 10, 9
 
 LIGHT = {"in": "#8B1A8B", "out": "#00796B", "wire": "#2447D8", "bad": "#C0392B", "ok": "#2E9E4F", "dim": "#6B7280"}
@@ -133,6 +140,7 @@ class _Drag:
     term: str = ""                               # đầu nối bắt đầu kéo (kind = "wire")
     from_input: bool = False                     # kéo ngược: từ đầu vào tới đầu ra
     errors: dict[tuple[str, str], str] = field(default_factory=dict)   # (bước, đầu nối) phía bên kia → vì sao không được, "" = được
+    heads: dict[str, str] = field(default_factory=dict)                # thả vào dòng tên để tạo đầu nối mới: khóa nút → vì sao không được
     pos: QPoint = field(default_factory=QPoint)
     target: tuple[str, str] | int | None = None  # đầu nối, hoặc vị trí mới của bước
     message: str = ""                            # vì sao thả ở đây không được
@@ -144,6 +152,11 @@ class JobTree(QTreeWidget):
     connect_requested = Signal(str, str, str, str)      # bước nguồn, đầu ra, bước nhận, đầu vào
     disconnect_requested = Signal(str, str)             # bước nhận, đầu vào
     move_requested = Signal(str, int)
+    param_requested = Signal(str, str, str, str)        # bước nguồn, đầu ra, bước nhận, tham số; rỗng = để người dùng chọn trong hộp thoại
+    output_requested = Signal(str, str)                 # bước, đầu ra: thêm vào [Outputs]
+    output_rename_requested = Signal(str)
+    output_move_requested = Signal(str, int)
+    edit_requested = Signal(str)                        # sửa tham số và ROI của bước tool
     remove_requested = Signal(str)
     rename_requested = Signal(str)
     drag_hint = Signal(str)                             # đang kéo: lý do chỗ này không thả được, "" = hết vướng
@@ -178,7 +191,16 @@ class JobTree(QTreeWidget):
         self.itemExpanded.connect(lambda _: self._relayout())
         self.itemCollapsed.connect(lambda _: self._relayout())
         self.currentItemChanged.connect(self._current_changed)
-        self.itemDoubleClicked.connect(lambda it, _: self.step_activated.emit(it.data(0, NODE).key))
+        self.itemDoubleClicked.connect(self._double_clicked)
+
+    def _double_clicked(self, it, _column=0):
+        key, name, _ = self._id(it)
+        if name and name.startswith(PARAM_IN):
+            self.param_requested.emit("", "", key, name.removeprefix(PARAM_IN))
+        elif name and name.startswith(OUTPUT_IN):
+            self.output_rename_requested.emit(name.removeprefix(OUTPUT_IN))
+        elif it.data(0, NODE).kind in STEP_KINDS:
+            self.step_activated.emit(key)
 
     # ------------------------------------------------------------------ dữ liệu
 
@@ -268,6 +290,8 @@ class JobTree(QTreeWidget):
             parts = [(node.title, self.palette().text().color().name(), True)]
             if node.tool_name:
                 parts.append((node.tool_name, c["dim"], False))
+            if node.key == OUTPUTS_NODE and not node.inputs:
+                parts.append(("kéo số cần báo ra vào đây", c["dim"], False))
             if st is not None:
                 color = c["ok"] if st.status == "OK" else c["dim"] if st.skipped else c["bad"]
                 parts.append(("dot", color, False))
@@ -281,6 +305,14 @@ class JobTree(QTreeWidget):
                 parts.append(("đứng yên theo ảnh", c["dim"], False) if term.optional else ("chưa nối", c["bad"], False))
             elif not link.ok:
                 parts.append(("sai kiểu", c["bad"], False))
+            elif term.name.startswith(PARAM_IN):
+                got = st.received.get(term.name.removeprefix(PARAM_IN)) if st is not None else None
+                if got is not None:
+                    parts.append((fmt(got.value) + ("" if got.ok else f"  ngoài {fmt(got.low)} … {fmt(got.high)}"),
+                                  c["dim"] if got.ok else c["bad"], False))
+            elif term.name.startswith(OUTPUT_IN) and self._result is not None:
+                text = format_value(self._result.outputs.get(term.name.removeprefix(OUTPUT_IN)), term)
+                parts.append((text, c["bad"] if text == "KHÔNG ĐẠT" else c["dim"], False))
             return parts
         parts = [("->", c["out"], False), (term.text, c["out"], False)]
         text = self.value_text(node, term)
@@ -322,6 +354,10 @@ class JobTree(QTreeWidget):
                         lines.append("Kéo dây từ một Fixture, hoặc bấm chuột phải để cho ROI đứng yên theo ảnh")
                 elif link.ok:
                     lines.append(f"Lấy từ: {self.link_source_text(link)}")
+                    if term.name.startswith(PARAM_IN):
+                        k = next(k for k in self._pipeline.step(node.key).links if PARAM_IN + k.param == term.name)
+                        lines.append(f"= {k.formula()}, giới hạn {fmt(k.low)} … {fmt(k.high)}")
+                        lines.append("Bấm đúp để sửa. Ra ngoài giới hạn thì bước này báo LỖI")
                 else:
                     lines.append(f"{link.src} không có đầu ra hợp kiểu: bước này sẽ báo lỗi khi chạy")
             else:
@@ -340,7 +376,7 @@ class JobTree(QTreeWidget):
     def _current_changed(self, it, _old=None):
         if it is not None:
             node = it.data(0, NODE)
-            self.step_selected.emit("" if node.kind == "source" else node.key)
+            self.step_selected.emit(node.key if node.kind in STEP_KINDS else "")
         self.viewport().update()
 
     def select_step(self, name: str):
@@ -493,8 +529,8 @@ class JobTree(QTreeWidget):
             return
         key, name, is_input = self._id(it)
         if name is not None:
-            self._drag = _Drag("wire", key, name, is_input, self.wire_errors(key, name, is_input))
-        elif it.data(0, NODE).kind != "source":
+            self._drag = _Drag("wire", key, name, is_input, self.wire_errors(key, name, is_input), {} if is_input else self.head_errors(key, name))
+        elif it.data(0, NODE).kind in STEP_KINDS:
             self._drag = _Drag("step", key)
         else:
             return
@@ -516,6 +552,16 @@ class JobTree(QTreeWidget):
             for t in node.outputs if is_input else node.inputs:
                 a, b = ((node.key, t.name), (key, name)) if is_input else ((key, name), (node.key, t.name))
                 out[node.key, t.name] = connect_error(self._pipeline, *a, *b)
+        return out
+
+    def head_errors(self, key: str, name: str) -> dict[str, str]:
+        """Thả đầu ra này vào dòng tên của một nút để tạo đầu vào MỚI: tham số của một tool, hoặc một dòng trong [Outputs]."""
+        type_ = self.graph.node(key).output(name).type
+        out = {}
+        if type_ == NUMBER:
+            out = {n.key: param_error(self._pipeline, key, name, n.key) for n in self.graph.nodes if n.kind == "tool"}
+        if type_ in (NUMBER, BOOL):
+            out[OUTPUTS_NODE] = output_error(self._pipeline, key, name)
         return out
 
     def _drag_to(self, pos: QPoint):
@@ -546,6 +592,11 @@ class JobTree(QTreeWidget):
             return None, ""
         key, name, is_input = self._id(it)
         want = "đầu ra (mũi tên xanh)" if d.from_input else "đầu vào (mũi tên tím)"
+        # Thả lên một dòng [Outputs] đang có dây cũng là THÊM: thay nguồn của cột người khác đang dùng là việc phải cố ý (chuột phải, hoặc kéo ngược)
+        if key == OUTPUTS_NODE and not d.from_input and (name is None or self.graph.into(key, name) is not None):
+            name = None
+        if name is None and key in d.heads:
+            return (None, d.heads[key]) if d.heads[key] else ((key, NEW), "")
         if name is None:
             fits = [k for k, why in d.errors.items() if k[0] == key and not why]
             if len(fits) == 1:
@@ -569,7 +620,7 @@ class JobTree(QTreeWidget):
         """Tên bước → (mép trên, mép dưới) của cả khối: dòng tên và các đầu nối đang hiện."""
         out = {}
         for top in self._node_items():
-            if top.data(0, NODE).kind == "source":
+            if top.data(0, NODE).kind not in STEP_KINDS:
                 continue
             r = self.visualItemRect(top)
             last = top.child(top.childCount() - 1) if top.isExpanded() and top.childCount() else top
@@ -584,7 +635,18 @@ class JobTree(QTreeWidget):
                 self.move_requested.emit(d.key, d.target)
         elif d.target is not None:
             here, there = (d.key, d.term), d.target
-            self.connect_requested.emit(*(there + here if d.from_input else here + there))
+            self._request_wire(*(there + here if d.from_input else here + there))
+
+    def _request_wire(self, src: str, src_out: str, dst: str, dst_in: str):
+        """Dây vào tham số cần thêm giới hạn nên đi đường khác với dây thường."""
+        if dst_in == NEW and dst == OUTPUTS_NODE:
+            self.output_requested.emit(src, src_out)
+        elif dst_in == NEW:
+            self.param_requested.emit(src, src_out, dst, "")
+        elif dst_in.startswith(PARAM_IN):
+            self.param_requested.emit(src, src_out, dst, dst_in.removeprefix(PARAM_IN))
+        else:
+            self.connect_requested.emit(src, src_out, dst, dst_in)
 
     def _auto_scroll(self):
         """Dây hay phải kéo qua nhiều màn hình: giữ chuột sát mép trên / dưới thì cây tự cuộn."""
@@ -629,6 +691,8 @@ class JobTree(QTreeWidget):
                 key, name, is_input = self._id(it)
                 if (key, name, is_input) == (d.key, d.term, d.from_input):
                     start = it
+                elif name is None and not d.heads.get(key, "?"):
+                    tint(it, c["ok"], 95 if d.target == (key, NEW) else 45)
                 elif name is not None and is_input != d.from_input and not d.errors.get((key, name), "?"):
                     tint(it, c["ok"], 95 if d.target == (key, name) else 45)
             if start is not None:
@@ -652,7 +716,9 @@ class JobTree(QTreeWidget):
         if self._drag is not None and key == Qt.Key.Key_Escape:
             self._end_drag()
             return
-        if it is None or it.data(0, NODE).kind == "source" or self._drag is not None:
+        if it is not None and self._drag is None and self._output_key(e, *self._id(it)[:2]):
+            return
+        if it is None or it.data(0, NODE).kind not in STEP_KINDS or self._drag is not None:
             super().keyPressEvent(e)
             return
         step, name, is_input = self._id(it)
@@ -660,7 +726,7 @@ class JobTree(QTreeWidget):
         if key == Qt.Key.Key_Delete:
             if name is None:
                 self.remove_requested.emit(step)
-            elif is_input and self.links_of(step, it.data(0, TERM), True):
+            elif is_input and (name.startswith(PARAM_IN) or self.links_of(step, it.data(0, TERM), True)):
                 self.disconnect_requested.emit(step, name)
         elif key == Qt.Key.Key_F2:
             self.rename_requested.emit(step)
@@ -669,9 +735,24 @@ class JobTree(QTreeWidget):
         else:
             super().keyPressEvent(e)
 
+    def _output_key(self, e, key: str, name: str | None) -> bool:
+        """Phím trên một dòng của [Outputs]: cùng phím với bước. True = đã xử lý."""
+        if key != OUTPUTS_NODE or name is None:
+            return False
+        out, alt = name.removeprefix(OUTPUT_IN), bool(e.modifiers() & Qt.KeyboardModifier.AltModifier)
+        if e.key() == Qt.Key.Key_Delete:
+            self.disconnect_requested.emit(key, name)
+        elif e.key() == Qt.Key.Key_F2:
+            self.output_rename_requested.emit(out)
+        elif alt and e.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down):
+            self.output_move_requested.emit(out, -1 if e.key() == Qt.Key.Key_Up else 1)
+        else:
+            return False
+        return True
+
     def current_step(self) -> str:
         it = self.currentItem()
-        return it.data(0, NODE).key if it is not None and it.data(0, NODE).kind != "source" else ""
+        return it.data(0, NODE).key if it is not None and it.data(0, NODE).kind in STEP_KINDS else ""
 
     def nudge(self, by: int):
         """Đưa bước đang chọn lên / xuống một nấc."""
@@ -690,15 +771,28 @@ class JobTree(QTreeWidget):
     def build_menu(self, it: QTreeWidgetItem | None) -> QMenu:
         """Mọi việc làm được bằng kéo thả đều có ở đây: bước nguồn cách vài màn hình thì chọn trong danh sách nhanh hơn kéo."""
         menu = QMenu(self)
-        if it is not None and self._pipeline is not None and it.data(0, NODE).kind != "source":
+        if it is not None and self._pipeline is not None and it.data(0, NODE).kind in STEP_KINDS:
             node, term = it.data(0, NODE), it.data(0, TERM)
             if term is None:
+                if node.kind == "tool":
+                    menu.addAction("Sửa tham số và ROI…", lambda: self.edit_requested.emit(node.key))
+                    menu.addAction("Cho tham số nhận số đo…", lambda: self.param_requested.emit("", "", node.key, ""))
+                    menu.addSeparator()
                 menu.addAction("Đổi tên…\tF2", lambda: self.rename_requested.emit(node.key))
                 menu.addAction("Đưa lên\tAlt+↑", lambda: self.nudge(-1))
                 menu.addAction("Đưa xuống\tAlt+↓", lambda: self.nudge(1))
                 menu.addAction("Xóa bước\tDelete", lambda: self.remove_requested.emit(node.key))
             else:
                 self._add_wire_actions(menu, node, term, it.data(0, IS_INPUT))
+            menu.addSeparator()
+        elif it is not None and self._pipeline is not None and (it.data(0, TERM) is not None and it.data(0, NODE).key == OUTPUTS_NODE):
+            term = it.data(0, TERM)
+            name = term.name.removeprefix(OUTPUT_IN)
+            self._add_wire_actions(menu, it.data(0, NODE), term, True)
+            menu.addAction("Đổi tên cột…\tF2", lambda: self.output_rename_requested.emit(name))
+            menu.addAction("Đưa lên\tAlt+↑", lambda: self.output_move_requested.emit(name, -1))
+            menu.addAction("Đưa xuống\tAlt+↓", lambda: self.output_move_requested.emit(name, 1))
+            menu.addAction("Bỏ khỏi [Outputs]\tDelete", lambda: self.disconnect_requested.emit(OUTPUTS_NODE, term.name))
             menu.addSeparator()
         if self.add_menu is not None:
             menu.addMenu(self.add_menu)
@@ -708,15 +802,23 @@ class JobTree(QTreeWidget):
         sub = menu.addMenu("Nối từ" if is_input else "Nối tới")
         here = (node.key, term.name)
         for there, why in self.wire_errors(*here, is_input).items():
-            if why:
+            if why or (there[0] == OUTPUTS_NODE and self.graph.into(*there) is not None):
                 continue
             other = self.graph.node(there[0])
             t = next(t for t in (other.outputs if is_input else other.inputs) if t.name == there[1])
             args = there + here if is_input else here + there
-            sub.addAction(f"{other.title} ▸ {t.text}", lambda args=args: self.connect_requested.emit(*args))
+            sub.addAction(f"{other.title} ▸ {t.text}", lambda args=args: self._request_wire(*args))
+        for key, why in ({} if is_input else self.head_errors(*here)).items():
+            if not why:
+                text = "[Outputs]" if key == OUTPUTS_NODE else f"{key} ▸ một tham số…"
+                sub.addAction(text, lambda args=here + (key, NEW): self._request_wire(*args))
         if sub.isEmpty():
             sub.addAction("(không có đầu nối nào hợp)").setEnabled(False)
-        if not is_input:
+        if not is_input or node.key == OUTPUTS_NODE:
+            return
+        if term.name.startswith(PARAM_IN):
+            menu.addAction("Sửa hệ số và giới hạn…", lambda: self.param_requested.emit("", "", node.key, term.name.removeprefix(PARAM_IN)))
+            menu.addAction("Bỏ dây, dùng giá trị cố định\tDelete", lambda: self.disconnect_requested.emit(*here))
             return
         step = self._pipeline.step(node.key)
         if term.name == ROI_IN.name and isinstance(step, ToolStep):

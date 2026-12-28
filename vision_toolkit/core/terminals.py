@@ -65,7 +65,7 @@ class Terminal:
 class Node:
     key: str                          # tên bước, hoặc IMAGE_NODE / CALIB_NODE
     title: str
-    kind: str                         # "source" | "tool" | "fixture" | "gauge"
+    kind: str                         # "source" | "tool" | "fixture" | "gauge" | "outputs"
     tool_name: str
     inputs: tuple[Terminal, ...] = ()
     outputs: tuple[Terminal, ...] = ()
@@ -100,9 +100,10 @@ class Graph:
         return next((k for k in self.links if (k.dst, k.dst_in) == (key, name)), None)
 
 
-# Tên bước không thể trùng hai khóa này: tên bước không bắt đầu bằng "@" trong job nào sinh ra từ phần mềm, và nếu có thì
+# Tên bước không thể trùng ba khóa này: tên bước không bắt đầu bằng "@" trong job nào sinh ra từ phần mềm, và nếu có thì
 # job_graph báo lỗi thay vì vẽ sai.
-IMAGE_NODE, CALIB_NODE = "@image", "@calib"
+IMAGE_NODE, CALIB_NODE, OUTPUTS_NODE = "@image", "@calib", "@outputs"
+PARAM_IN, OUTPUT_IN = "param:", "out:"            # tên đầu vào: "param:threshold" của một tool, "out:rong_ranh" của [Outputs] (buổi 22)
 IMAGE_OUT = Terminal("image", IMAGE, "Ảnh", tip="Ảnh xám đang mở")
 CALIB_OUT = Terminal("calib", CALIB, "px → mm", tip="Phép đổi pixel sang mm gắn trong job")
 IMAGE_IN = Terminal("image", IMAGE, "Ảnh")
@@ -132,15 +133,19 @@ def job_graph(pipeline) -> Graph:
     from .pipeline import UNWIRED, FixtureStep, GaugeStep          # pipeline import tool, tool import module này: nạp muộn để khỏi vòng tròn
     nodes: list[Node] = [Node(IMAGE_NODE, "Ảnh vào", "source", "", outputs=(IMAGE_OUT,))]
     links: list[Link] = []
-    if any(n in (IMAGE_NODE, CALIB_NODE) for n in pipeline.names()):
-        raise ValueError(f"Tên bước {IMAGE_NODE!r} và {CALIB_NODE!r} dành riêng cho nguồn ảnh và hiệu chuẩn")
+    if any(n in (IMAGE_NODE, CALIB_NODE, OUTPUTS_NODE) for n in pipeline.names()):
+        raise ValueError(f"Tên bước {IMAGE_NODE!r}, {CALIB_NODE!r}, {OUTPUTS_NODE!r} dành riêng cho nguồn ảnh, hiệu chuẩn và [Outputs]")
     if pipeline.calibration is not None:
         nodes.append(Node(CALIB_NODE, "Hiệu chuẩn", "source", "", outputs=(CALIB_OUT,)))
-    # Gauge có thể đo một kết quả ngoài danh sách đầu ra khai sẵn (vd. blobs.2.area): thêm đầu ra đó để dây có chỗ bám.
+    # Gauge, dây vào tham số và [Outputs] có thể lấy một kết quả ngoài danh sách đầu ra khai sẵn (vd. blobs.2.area): thêm đầu ra đó để dây có chỗ bám.
     extra: dict[str, list[str]] = {}
     for s in pipeline.steps:
         if isinstance(s, GaugeStep) and s.field:
             extra.setdefault(s.sources[0], []).append(s.field)
+        for k in getattr(s, "links", ()):
+            extra.setdefault(k.source, []).append(k.output)
+    for o in pipeline.outputs:
+        extra.setdefault(o.source, []).append(o.output)
 
     def connect(src: str, src_out: str, dst: str, term: Terminal):
         links.append(Link(src, src_out, dst, term.name, term.type))
@@ -156,13 +161,19 @@ def job_graph(pipeline) -> Graph:
                 inputs += (CALIB_IN,)
                 if pipeline.calibration is not None:
                     connect(CALIB_NODE, CALIB_OUT.name, s.name, CALIB_IN)
-            node = Node(s.name, s.name, "gauge", s.tool.name, inputs, s.tool.outputs(s.field))
+            node = Node(s.name, s.name, "gauge", s.tool.name, inputs, _with_extra(s.tool.outputs(s.field), extra.get(s.name, [])))
         else:
             lost = s.fixture == UNWIRED            # mất dây (Fixture bị xóa) khác với "đứng yên theo ảnh": phải nối lại
             inputs = (IMAGE_IN,) + ((replace(ROI_IN, optional=not lost),) if s.roi is not None else ())
             connect(IMAGE_NODE, IMAGE_OUT.name, s.name, IMAGE_IN)
             if s.fixture is not None and not lost:
                 connect(s.fixture, "T", s.name, ROI_IN)
+            for k in s.links:
+                p = s.tool.param(k.param)
+                term = Terminal(PARAM_IN + p.name, NUMBER, p.label, tip=p.tooltip)
+                inputs += (term,)
+                if k.source != UNWIRED:
+                    connect(k.source, k.output, s.name, term)
             node = Node(s.name, s.name, "tool", s.tool.name, inputs, _with_extra(s.tool.outputs(), extra.get(s.name, [])))
         for term, src in zip(inputs, getattr(s, "sources", ())):
             if src == UNWIRED:
@@ -171,13 +182,21 @@ def job_graph(pipeline) -> Graph:
             connect(src, field or _pick_output(done[src], term.type), s.name, term)
         done[s.name] = node
         nodes.append(node)
+    terms = []
+    for o in pipeline.outputs:
+        src = done[o.source].output(o.output) if o.source != UNWIRED else None
+        term = Terminal(OUTPUT_IN + o.name, src.type if src else NUMBER, o.name, src.unit if src else "", "Tên này là tên cột trong ket_qua.csv")
+        terms.append(term)
+        if src is not None:
+            connect(o.source, o.output, OUTPUTS_NODE, term)
+    nodes.append(Node(OUTPUTS_NODE, "[Outputs]", "outputs", "", tuple(terms)))
     return Graph(tuple(nodes), tuple(links))
 
 
 def _with_extra(outputs: tuple[Terminal, ...], fields: list[str]) -> tuple[Terminal, ...]:
     have = {t.name for t in outputs}
     new = [f for f in dict.fromkeys(fields) if f not in have]
-    return outputs + tuple(Terminal(f, NUMBER, tip="Kết quả được một bước Gauge dùng tới") for f in new)
+    return outputs + tuple(Terminal(f, NUMBER, tip="Kết quả ngoài danh sách khai sẵn, được một dây dùng tới") for f in new)
 
 
 def read_output(step_result, term: Terminal) -> Any:

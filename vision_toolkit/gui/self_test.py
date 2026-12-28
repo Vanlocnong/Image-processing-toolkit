@@ -199,7 +199,7 @@ def run(report_path: str | Path, screenshot: str | Path | None = None) -> int:
     def tool_tree():
         """Cây tool buổi 20: đủ bước, đủ dây, không dây nào sai kiểu, vẽ được."""
         t = win.pipe_tree
-        assert t.topLevelItemCount() == len(win.pipeline.steps) + 1, f"cây có {t.topLevelItemCount()} nút"
+        assert t.topLevelItemCount() == len(win.pipeline.steps) + 2, f"cây có {t.topLevelItemCount()} nút"
         assert t.graph.links and all(k.ok for k in t.graph.links), "có dây sai kiểu"
         assert len(t.paths()) == len(t.graph.links) and not t.grab().isNull()
         return f"{len(t.graph.nodes)} nút, {len(t.graph.links)} dây"
@@ -214,6 +214,27 @@ def run(report_path: str | Path, screenshot: str | Path | None = None) -> int:
             assert fresh.pipeline_result.verdict == DAT and not fresh.unsaved_changes(), "hoàn tác không về như cũ"
             assert not fresh.connect_wire("lo_trai", "pose", "g_song_song", "src0"), "nối được dây sai kiểu"
             return "xóa, hoàn tác, chặn dây sai kiểu"
+        finally:
+            fresh.close()
+
+    def linked_params():
+        """Buổi 22: ngưỡng đi theo độ sáng nền, đèn hỏng thì LỖI; sửa tool trong job rồi hoàn tác."""
+        fresh = MainWindow()
+        try:
+            assert fresh.load_pipeline_file(app_paths.bundled_jobs_dir() / "buoi22_nguong_theo_nen.json")
+            for stem, want in (("tot_den_080", DAT), ("vet_den_135", KHONG_DAT), ("den_hong_040", LOI)):
+                assert fresh.open_image(root / "samples" / "anh_sang" / f"{stem}.png")
+                res = fresh.pipeline_result
+                assert res.verdict == want, f"{stem} ra {res.verdict}, đúng phải là {want}"
+                for name, value in res.outputs.items():
+                    if value is not None:
+                        numbers[f"den.{stem}.{name}"] = float(value)
+            assert fresh.begin_step_edit("vet_ban"), "không mở được bước để sửa"
+            fresh.form.set_value("min_area", 30)
+            assert fresh.apply_step_edit() and fresh.pipeline.step("vet_ban").tool.min_area == 30, "sửa tool không vào job"
+            fresh.undo()
+            assert not fresh.unsaved_changes(), "hoàn tác không về như cũ"
+            return "ngưỡng theo nền, giới hạn, sửa tool trong job"
         finally:
             fresh.close()
 
@@ -244,6 +265,7 @@ def run(report_path: str | Path, screenshot: str | Path | None = None) -> int:
         check("cấu hình job: mở là chạy được ngay", full_job)
         check("cây tool", tool_tree)
         check("sửa job trên cây", edit_job)
+        check("số đo vào tham số, [Outputs], sửa tool", linked_params)
         check("ghi được vào thư mục người dùng", user_dir_writable)
         check("có đủ ảnh mẫu và icon", lambda: _bundled(root))
         check("không mượn file ngoài gói", self_contained)
@@ -266,7 +288,7 @@ def run(report_path: str | Path, screenshot: str | Path | None = None) -> int:
 
 
 def _bundled(root: Path) -> str:
-    n = {d: len(list((root / "samples" / d).glob("*.png"))) for d in ("images", "plate", "public", "sfr", "calib", "calib/vat")}
+    n = {d: len(list((root / "samples" / d).glob("*.png"))) for d in ("images", "plate", "public", "sfr", "calib", "calib/vat", "anh_sang")}
     assert all(n.values()), f"thiếu ảnh mẫu: {n}"
     assert app_icon_path().is_file(), "thiếu icon"
     return str(n)
