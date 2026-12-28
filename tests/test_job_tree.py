@@ -62,7 +62,7 @@ def test_wires_match_what_the_pipeline_uses(path):
         if hasattr(s, "sources"):
             want = list(s.sources) + ([CALIB_NODE] if getattr(getattr(s, "tool", None), "needs_calibration", False) else [])
         else:
-            want = [IMAGE_NODE] + ([s.fixture] if s.fixture else [])
+            want = [IMAGE_NODE] + ([s.fixture] if s.fixture else []) + [k.source for k in s.links]
         assert sorted(got) == sorted(want), s.name
 
 
@@ -71,7 +71,7 @@ def test_declared_outputs_exist_in_real_results():
     seen, missing = set(), set()
     for path in PIPELINE_JOBS:
         p, res = run_job(path)
-        for node in job_graph(p).nodes[1:]:
+        for node in job_graph(p).nodes[1:-1]:                             # bỏ Ảnh vào và [Outputs]
             for t in node.outputs if node.key != CALIB_NODE else ():
                 ok = read_output(res.steps[node.key], t) is not None
                 (seen if ok else missing).add((node.tool_name, t.name))
@@ -86,7 +86,7 @@ def test_outputs_of_tools_not_in_sample_jobs():
     p.add_tool("h", HistogramTool()).add_tool("b", BlobTool(polarity="light", expected_count=1), RectROI(5, 5, 70, 50))
     p.add_tool("c", CaliperTool(mode="edges"), RectROI(10, 25, 60, 10))
     res = p.run(img)
-    for node in job_graph(p).nodes[1:]:
+    for node in job_graph(p).nodes[1:-1]:                             # bỏ Ảnh vào và [Outputs]
         assert node.outputs
         for t in node.outputs:
             assert read_output(res.steps[node.key], t) is not None, (node.key, t.name)

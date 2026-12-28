@@ -26,12 +26,17 @@ Ví dụ (giống job VisionPro: PMAlign → Fixture → Caliper/Blob):
     kq = p.run(anh_moi)         # mỗi ảnh mới
     kq["be_rong"]["width"]      # ToolResult của bước "be_rong"
 
+Số đo chạy vào tham số (buổi 22): ToolStep.links, mỗi dây một ParamLink (core/links.py). Mỗi lần chạy, tool được CHÉP ra rồi mới đặt tham số
+mới, nên giá trị của ảnh này không dính sang ảnh sau, và job lưu ra file vẫn là giá trị người dùng đặt.
+Mục [Outputs] (buổi 22): Pipeline.outputs, những số được chọn để báo ra. Không ảnh hưởng tới kết luận ĐẠT / KHÔNG ĐẠT.
+
 Nguyên tắc AN TOÀN: Fixture không đặt được (không thấy dấu định vị) ⇒ mọi bước dùng nó bị BỎ QUA và báo lỗi,
 KHÔNG chạy với ROI chưa dời hay với T của ảnh trước. Đo nhầm chỗ mà vẫn báo OK nguy hiểm hơn nhiều so với báo lỗi.
 Pipeline không giữ trạng thái giữa hai lần run (trừ pose_train): mỗi ảnh tính lại từ đầu.
 """
 from __future__ import annotations
 
+import copy
 import time
 from dataclasses import dataclass, field, replace
 
@@ -39,7 +44,8 @@ import numpy as np
 
 from ..calibration.pixel_to_mm import Calibration, CalibrationError
 from .fixture import Fixture, FixtureError, offset_from_train, pose_from_points, pose_from_result
-from .terminals import FIXTURE_ONE, FIXTURE_TWO, ROI_IN
+from .links import JobOutput, ParamLink, Received, fmt, number_at
+from .terminals import BOOL, FIXTURE_ONE, FIXTURE_TWO, ROI_IN, Terminal, read_output
 from .roi import ROI, AnnulusROI, CircleROI, PolygonROI, RectROI, RotatedRectROI
 from .tool import Graphic, ResultTool, Tool, ToolResult
 from .transform import Transform2D
@@ -51,7 +57,8 @@ COLOR_AXIS_Y = (80, 220, 80)       # trục y của fixture (lục)
 DAT, KHONG_DAT, LOI = "ĐẠT", "KHÔNG ĐẠT", "LỖI"      # kết luận cho cả ảnh: viewer, CSV, tự kiểm tra dùng chung
 
 FORMAT = "vision_toolkit.pipeline"
-VERSION = 4                        # 2 (buổi 12): thêm bước "gauge" · 3 (buổi 18): có hiệu chuẩn mm · 4 (buổi 21): có đầu vào chưa nối.
+VERSION = 5                        # 2 (buổi 12): thêm bước "gauge" · 3 (buổi 18): có hiệu chuẩn mm · 4 (buổi 21): có đầu vào chưa nối
+#                                    5 (buổi 22): có dây vào tham số hoặc mục [Outputs].
 #                                    Luôn ghi số nhỏ nhất đủ dùng.
 
 # Đầu vào CẦN nối mà chưa nối (buổi 21: job đang dựng dở, hoặc bước nguồn vừa bị xóa). Bước đó báo LỖI khi chạy.
@@ -65,6 +72,7 @@ class ToolStep:
     tool: Tool
     roi: ROI | None = None            # vẽ trên ảnh TRAIN (tọa độ ảnh train)
     fixture: str | None = None        # tên FixtureStep; None = ROI đứng yên theo ảnh; UNWIRED = mất dây, chờ nối lại
+    links: tuple[ParamLink, ...] = ()    # tham số nào lấy giá trị từ số đo của bước trên
 
 
 @dataclass
@@ -98,6 +106,7 @@ class StepResult:
     transform: Transform2D | None = None
     skipped: bool = False
     sources: tuple[str, ...] = ()     # tên bước mà Fixture / Gauge này lấy kết quả: để lần ngược về nguyên nhân gốc
+    received: dict[str, Received] = field(default_factory=dict)      # tham số → giá trị nhận qua dây, kể cả khi ngoài giới hạn
 
     @property
     def success(self) -> bool:
@@ -123,6 +132,7 @@ class StepResult:
 class PipelineResult:
     steps: dict[str, StepResult]
     elapsed_ms: float = 0.0
+    outputs: dict[str, float | bool | None] = field(default_factory=dict)     # mục [Outputs]; None = ảnh này không có số đó
 
     def __getitem__(self, name: str) -> ToolResult:
         return self.steps[name].result
@@ -199,21 +209,38 @@ class PipelineResult:
     def to_dict(self) -> dict:
         return {"success": self.success, "passed": self.passed, "elapsed_ms": round(self.elapsed_ms, 3),
                 "steps": {n: {"kind": s.kind, "skipped": s.skipped, **s.result.to_dict(),
-                              "transform": s.transform.to_dict() if s.transform else None}
-                          for n, s in self.steps.items()}}
+                              "transform": s.transform.to_dict() if s.transform else None,
+                              **({"received": {k: r.value for k, r in s.received.items()}} if s.received else {})}
+                          for n, s in self.steps.items()},
+                **({"outputs": dict(self.outputs)} if self.outputs else {})}
 
 
 class Pipeline:
-    def __init__(self, name: str = "pipeline", steps: list | None = None):
+    def __init__(self, name: str = "pipeline", steps: list | None = None, outputs: list | None = None):
         self.name = name
         self.calibration: Calibration | None = None      # px → mm, dùng cho Gauge có unit="mm" (buổi 18)
         self.steps: list[ToolStep | FixtureStep | GaugeStep] = []
+        self.outputs: list[JobOutput] = []
         for s in steps or []:
             self._add(s)
+        for o in outputs or []:
+            self._add_output(o)
 
     # --- dựng pipeline ---------------------------------------------------------------------------
-    def add_tool(self, name: str, tool: Tool, roi: ROI | None = None, fixture: str | None = None) -> "Pipeline":
-        return self._add(ToolStep(name, tool, roi, fixture))
+    def add_tool(self, name: str, tool: Tool, roi: ROI | None = None, fixture: str | None = None,
+                 links: tuple[ParamLink, ...] = ()) -> "Pipeline":
+        return self._add(ToolStep(name, tool, roi, fixture, tuple(links)))
+
+    def add_output(self, name: str, source: str, output: str) -> "Pipeline":
+        return self._add_output(JobOutput(name, source, output))
+
+    def _add_output(self, out: JobOutput) -> "Pipeline":
+        if out.name in (o.name for o in self.outputs):
+            raise ValueError(f"[Outputs] đã có {out.name!r}")
+        if out.source != UNWIRED:
+            self._get(out.source)
+        self.outputs.append(out)
+        return self
 
     def add_fixture(self, name: str, *sources: str, train_pose: Transform2D | None = None) -> "Pipeline":
         return self._add(FixtureStep(name, tuple(sources), Fixture(train_pose)))
@@ -233,6 +260,12 @@ class Pipeline:
                 raise ValueError(f"{step.name}: {step.fixture!r} không phải bước Fixture")
             if step.fixture is not None and step.roi is None:
                 raise ValueError(f"{step.name}: dùng fixture thì cần ROI (không có ROI thì không có gì để dời)")
+            if len({k.param for k in step.links}) != len(step.links):
+                raise ValueError(f"{step.name}: một tham số chỉ nhận được một dây")
+            for k in step.links:
+                k.check(step.tool)
+                if k.source != UNWIRED:
+                    self._get(k.source)
         elif isinstance(step, FixtureStep):
             if len(step.sources) not in (1, 2):
                 raise ValueError(f"{step.name}: Fixture cần 1 hoặc 2 nguồn, nhận {len(step.sources)}")
@@ -283,9 +316,10 @@ class Pipeline:
         for s in self.steps:
             if isinstance(s, ToolStep):
                 out += [(s.name, ROI_IN.text)] if s.fixture == UNWIRED else []
+                out += [(s.name, s.tool.param(k.param).label) for k in s.links if k.source == UNWIRED]
             else:
                 out += [(s.name, label) for label in _missing_inputs(s)]
-        return out
+        return out + [("[Outputs]", o.name) for o in self.outputs if o.source == UNWIRED]
 
     def check_wired(self) -> None:
         missing = self.unwired()
@@ -347,24 +381,39 @@ class Pipeline:
                 done[step.name] = self._run_fixture(step, done, step.name in training)
             else:
                 done[step.name] = self._run_gauge(step, done, self.calibration, calib_error)
-        return PipelineResult(done, (time.perf_counter() - t0) * 1000)
+        outputs = {o.name: _output_value(done.get(o.source), o) for o in self.outputs}
+        return PipelineResult(done, (time.perf_counter() - t0) * 1000, outputs)
 
     @staticmethod
     def _run_tool(step: ToolStep, image: np.ndarray, done: dict[str, StepResult]) -> StepResult:
-        if step.fixture is None:
-            return StepResult(step.name, "tool", step.tool.run(image, step.roi), step.roi)
         if step.fixture == UNWIRED:           # KHÔNG chạy với ROI đứng yên: đo nhầm chỗ mà vẫn có thể ĐẠT
             r = ToolResult(step.tool.name, success=False,
                            message=f"Chưa nối {ROI_IN.text!r}")
             return StepResult(step.name, "tool", r)
-        fx = done[step.fixture]
-        if not fx.success:
-            r = ToolResult(step.tool.name, success=False,
-                           message=f"Bỏ qua: Fixture {step.fixture!r} không đặt được ({fx.result.message})")
-            return StepResult(step.name, "tool", r, None, None, skipped=True)
-        T = fx.transform
-        roi = step.roi.transformed(T)
-        return StepResult(step.name, "tool", step.tool.run(image, roi), roi, T)
+        roi, T = step.roi, None
+        if step.fixture is not None:
+            fx = done[step.fixture]
+            if not fx.success:
+                r = ToolResult(step.tool.name, success=False,
+                               message=f"Bỏ qua: Fixture {step.fixture!r} không đặt được ({fx.result.message})")
+                return StepResult(step.name, "tool", r, None, None, skipped=True)
+            T = fx.transform
+            roi = step.roi.transformed(T)
+        tool, received = step.tool, {}
+        if step.links:
+            try:
+                received = _receive(step, done)
+                bad = [f"{step.tool.param(n).label!r} nhận {fmt(v.value)}, ngoài giới hạn {fmt(v.low)} … {fmt(v.high)} ({v.formula})"
+                       for n, v in received.items() if not v.ok]
+                if bad:
+                    raise ValueError("; ".join(bad))
+                tool = copy.copy(step.tool)            # bản sao dùng cho đúng ảnh này: tool gốc giữ nguyên giá trị người dùng đặt
+                tool.set_params(**{n: v.value for n, v in received.items()})
+            except (_SourceFailed, ValueError) as exc:
+                skipped = isinstance(exc, _SourceFailed)
+                r = ToolResult(step.tool.name, success=False, message=f"Bỏ qua: {exc}" if skipped else str(exc))
+                return StepResult(step.name, "tool", r, roi, T, skipped=skipped, received=received)
+        return StepResult(step.name, "tool", tool.run(image, roi), roi, T, received=received)
 
     @staticmethod
     def _run_fixture(step: FixtureStep, done: dict[str, StepResult], training: bool) -> StepResult:
@@ -420,7 +469,8 @@ class Pipeline:
         for s in self.steps:
             if isinstance(s, ToolStep):
                 steps.append({"type": "tool", "name": s.name, "tool": s.tool.to_dict(),
-                              "roi": s.roi.to_dict() if s.roi else None, "fixture": s.fixture})
+                              "roi": s.roi.to_dict() if s.roi else None, "fixture": s.fixture,
+                              **({"links": [k.to_dict() for k in s.links]} if s.links else {})})
             elif isinstance(s, GaugeStep):
                 steps.append({"type": "gauge", "name": s.name, "tool": s.tool.to_dict(),
                               "sources": list(s.sources), "field": s.field})
@@ -434,8 +484,12 @@ class Pipeline:
             d["version"] = 3
         if self.unwired():
             d["version"] = 4
+        if self.outputs or any(isinstance(s, ToolStep) and s.links for s in self.steps):
+            d["version"] = 5
         if self.calibration is not None:
             d["calibration"] = self.calibration.to_dict()
+        if self.outputs:
+            d["outputs"] = [o.to_dict() for o in self.outputs]
         return d
 
     @staticmethod
@@ -452,7 +506,8 @@ class Pipeline:
             try:
                 if kind == "tool":
                     roi = ROI.from_dict(s["roi"]) if s.get("roi") else None
-                    p.add_tool(s["name"], Tool.from_dict(s["tool"]), roi, s.get("fixture"))
+                    p.add_tool(s["name"], Tool.from_dict(s["tool"]), roi, s.get("fixture"),
+                               tuple(ParamLink(**k) for k in s.get("links", ())))
                 elif kind == "fixture":
                     tp = Transform2D(**s["train_pose"]) if s.get("train_pose") else None
                     p.add_fixture(s["name"], *s["sources"], train_pose=tp)
@@ -462,10 +517,49 @@ class Pipeline:
                     raise ValueError(f"loại bước {kind!r} không hợp lệ (cần 'tool', 'fixture' hoặc 'gauge')")
             except (KeyError, TypeError, ValueError) as exc:
                 raise ValueError(f"Bước {i + 1} ({s.get('name', '?')}): {exc}") from None
+        for o in d.get("outputs", []):
+            try:
+                p._add_output(JobOutput(**o))
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Mục outputs: {exc}") from None
         return p
 
     def __repr__(self) -> str:
         return f"Pipeline({self.name!r}, {len(self.steps)} bước: {', '.join(self.names())})"
+
+
+class _SourceFailed(Exception):
+    """Bước nguồn không có kết quả: bước nhận bị BỎ QUA, nguyên nhân gốc nằm ở bước nguồn."""
+
+
+def _receive(step: ToolStep, done: dict[str, StepResult]) -> dict[str, Received]:
+    """Giá trị mọi tham số nhận qua dây ở lần chạy này. Không có số thì ném lỗi: KHÔNG lùi về giá trị cố định đã đặt."""
+    out = {}
+    for k in step.links:
+        p = step.tool.param(k.param)
+        if k.source == UNWIRED:
+            raise ValueError(f"Chưa nối {p.label!r}")
+        src = done[k.source]
+        if not src.success:
+            raise _SourceFailed(f"nguồn {k.source!r} của {p.label!r} " + ("bị bỏ qua" if src.skipped else f"lỗi: {src.result.message}"))
+        try:
+            x = number_at(src.result, k.output)
+        except ValueError as exc:
+            raise ValueError(f"{p.label!r} không nhận được số: {k.source} {exc}") from None
+        out[k.param] = Received(k.apply(x, p), k.low, k.high, f"{k.formula()}, đo được {fmt(x)}")
+    return out
+
+
+def _output_value(step: StepResult | None, out: JobOutput) -> float | bool | None:
+    if step is None or not step.success:
+        return None
+    if out.output == "passed":
+        ok = read_output(step, Terminal("passed", BOOL))
+        return None if ok is None else bool(ok)
+    try:
+        return number_at(step.result, out.output)
+    except ValueError:
+        return None
 
 
 def _missing_inputs(step: FixtureStep | GaugeStep) -> list[str]:

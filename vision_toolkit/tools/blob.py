@@ -211,6 +211,7 @@ class BlobTool(Tool):
               tooltip="light: vật sáng trên nền tối · dark: vật tối trên nền sáng"),
         Param("threshold_mode", "choice", "otsu", label="Ngưỡng", choices=("otsu", "fixed")),
         Param("threshold", "float", 128.0, label="Ngưỡng cố định", minimum=0, maximum=65535, decimals=1,
+              used_when=("threshold_mode", "fixed"),
               tooltip="Chỉ dùng khi Ngưỡng = fixed. Pixel > t là vật sáng"),
         Param("softness", "float", 0.0, label="Độ mềm (mức xám)", minimum=0, maximum=65535, step=5, decimals=1,
               tooltip="0 = đếm pixel. Đặt ≈ |vật − nền| (vd 160) và ngưỡng ở giữa để đo diện tích/trọng tâm subpixel"),

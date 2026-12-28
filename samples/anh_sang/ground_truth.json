@@ -1,0 +1,68 @@
+{
+  "tot_den_080": {
+    "pose": [
+      311.8,
+      252.4,
+      6.5
+    ],
+    "light": 0.8,
+    "spot": false,
+    "verdict": "ĐẠT",
+    "description": "tấm sạch, đèn yếu còn 80 %: ngưỡng cố định 160 báo hỏng oan"
+  },
+  "tot_den_100": {
+    "pose": [
+      346.3,
+      221.7,
+      0.0
+    ],
+    "light": 1.0,
+    "spot": false,
+    "verdict": "ĐẠT",
+    "description": "tấm sạch, đèn như lúc train"
+  },
+  "tot_den_120": {
+    "pose": [
+      333.1,
+      236.9,
+      -17.3
+    ],
+    "light": 1.2,
+    "spot": false,
+    "verdict": "ĐẠT",
+    "description": "tấm sạch, đèn mạnh 120 %"
+  },
+  "vet_den_080": {
+    "pose": [
+      308.2,
+      247.6,
+      -12.0
+    ],
+    "light": 0.8,
+    "spot": true,
+    "verdict": "KHÔNG ĐẠT",
+    "description": "có vết bẩn, đèn 80 %"
+  },
+  "vet_den_135": {
+    "pose": [
+      324.4,
+      238.1,
+      9.0
+    ],
+    "light": 1.35,
+    "spot": true,
+    "verdict": "KHÔNG ĐẠT",
+    "description": "có vết bẩn, đèn 135 %: vết sáng hơn 160 nên ngưỡng cố định bỏ lọt"
+  },
+  "den_hong_040": {
+    "pose": [
+      318.6,
+      243.2,
+      4.0
+    ],
+    "light": 0.4,
+    "spot": true,
+    "verdict": "LỖI",
+    "description": "đèn hỏng, còn 40 %: ngưỡng tính ra nằm ngoài giới hạn"
+  }
+}
