@@ -51,6 +51,7 @@ python scripts\capture_buoi20.py    # buổi 20: chạy và chụp các bước 
 python scripts\capture_buoi21.py    # buổi 21: dựng và sửa job bằng chuột giả lập, lưu ảnh vào output\review_buoi21\anh
 python samples\generate_light.py      # buổi 22: 6 ảnh tấm chi tiết với đèn mạnh yếu, biết trước đáp án
 python scripts\capture_buoi22.py    # buổi 22: nối số đo vào tham số, [Outputs], sửa tool bằng chuột giả lập
+python scripts\ui_map_buoi22.py     # buổi 22: chụp và đánh số mọi thứ mới trên giao diện (ui_map.py dùng lại cho các buổi sau)
 python samples\generate_calib.py      # buổi 18: ảnh tấm mẫu + chi tiết chụp bằng camera nghiêng + job đo bằng mm
 python scripts\validate_calibration.py  # buổi 18: một tỷ lệ chung và homography, điều kiện chụp xấu, 24 vị trí (~1 phút)
 python scripts\make_target.py        # buổi 18: tạo lại docs\tam_mau_a4.pdf để in
