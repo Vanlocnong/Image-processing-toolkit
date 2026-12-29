@@ -98,6 +98,21 @@ class JobOutput:
 
 
 @dataclass(frozen=True)
+class ScriptInput:
+    """Một số chạy vào bước Script (buổi 23). name: tên dùng trong code, ctx.inp["name"]. source rỗng = mất dây."""
+    name: str
+    source: str
+    output: str
+
+    def __post_init__(self):
+        if not isinstance(self.name, str) or not self.name.isidentifier():
+            raise ValueError(f"Tên đầu vào {self.name!r} chỉ gồm chữ, số, dấu _ và không bắt đầu bằng số")
+
+    def to_dict(self) -> dict:
+        return {"name": self.name, "source": self.source, "output": self.output}
+
+
+@dataclass(frozen=True)
 class Received:
     """Tham số đã nhận giá trị nào ở lần chạy này (để hiện trên cây và ghi vào chi_tiet.csv)."""
     value: float

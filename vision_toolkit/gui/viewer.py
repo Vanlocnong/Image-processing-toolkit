@@ -37,6 +37,8 @@ _edit: nhớ để hoàn tác (Ctrl+Z) → sửa → train Fixture vừa đổi 
 Số đo vào tham số + [Outputs] (buổi 22): cây gửi yêu cầu, ParamLinkDialog (link_dialog.py) hỏi hệ số và giới hạn, job_edit nối.
 Sửa tool đã nằm trong job (buổi 22): đưa tool + ROI của bước đó lên bảng điều khiển bên phải (StepEdit), chỉnh thử, rồi Áp dụng. ROI hiện theo ảnh đang
 mở nhưng luôn lưu theo ảnh train. Trong lúc sửa, job không đổi cho tới khi bấm Áp dụng.
+Code trong job (buổi 23): tab Code cạnh tab Tool (code_panel.py), dùng chung một lần sửa với StepEdit: Áp dụng thì tham số, ROI và code cùng vào job. Bước
+Script chỉ có code. Mở file có code lạ thì hỏi trước khi cho chạy (code_trust.py).
 Mở file job (buổi 15): menu nào cũng đi qua open_job_file, tự nhận ra file là Tool + ROI hay Pipeline.
 """
 from __future__ import annotations
@@ -66,14 +68,16 @@ from ..io.job_config import Job, RunConfig, changed_parts, load_job, save_job
 from ..io.tool_file import load_tool, save_tool
 from ..core import job_edit
 from ..core.links import ParamLink
-from ..core.pipeline import DAT, LOI, UNWIRED, FixtureStep, GaugeStep, Pipeline, PipelineResult, ToolStep
+from ..core.pipeline import DAT, LOI, UNWIRED, FixtureStep, GaugeStep, Pipeline, PipelineResult, ScriptStep, ToolStep, script_inputs
+from ..core.script import AFTER_RUN, RUN, Script, ScriptError, ScriptRun, run_step_script, run_tool_script
 from ..core.transform import Transform2D
 from ..tools.pattern_match import train_template
 from .. import __version__
-from . import app_paths, crash_log
+from . import app_paths, code_trust, crash_log
 from . import roi_edit as re_
 from .batch_dialog import BatchDialog
 from .calibration_dialog import CalibrationDialog
+from .code_panel import AllowCodeDialog, CodePanel, readable
 from .image_view import LABEL_MODES, ImageView
 from .job_tree import JobTree
 from .link_dialog import ParamLinkDialog
@@ -275,8 +279,9 @@ class StepEdit:
     moved       người dùng đã đổi ROI (ở ảnh này hoặc ảnh trước đó trong cùng lần sửa)
     T           phép dời ảnh train → ảnh đang mở; None = trùng nhau
     why         khác rỗng: trên ảnh đang mở không đặt được ROI, vì sao
+    code        nội dung tab Code lúc vừa đưa lên, "" = chưa có code
     shape, form, template   đúng như lúc vừa đưa lên bảng, để biết người dùng đổi gì"""
-    step: ToolStep
+    step: ToolStep | ScriptStep
     roi_train: object
     template: object = None
     moved: bool = False
@@ -284,6 +289,11 @@ class StepEdit:
     why: str = ""
     shape: object = None
     form: dict | None = None
+    code: str = ""
+
+    @property
+    def is_script(self) -> bool:
+        return isinstance(self.step, ScriptStep)
 
 
 class AddToolDialog(QDialog):
@@ -415,7 +425,6 @@ class MainWindow(QMainWindow):
         row.addWidget(self.edit_cancel)
         el.addLayout(row)
         self.edit_box.hide()
-        lay.addWidget(self.edit_box)
 
         box = QGroupBox("Tool")
         bl = QVBoxLayout(box)
@@ -480,7 +489,17 @@ class MainWindow(QMainWindow):
         scroll.setWidget(panel)
         dock = QDockWidget("Bảng điều khiển", self)
         dock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable)
-        dock.setWidget(scroll)
+        self.code_panel = CodePanel()
+        self.code_panel.changed.connect(self._update_job_label)
+        self.panel_tabs = QTabWidget()
+        self.panel_tabs.addTab(scroll, "Tool")
+        self.panel_tabs.addTab(self.code_panel, "Code")
+        both = QWidget()                             # khung "Đang sửa bước" nằm trên hai tab: Áp dụng lấy cả hai
+        bl = QVBoxLayout(both)
+        bl.setContentsMargins(4, 0, 4, 4)
+        bl.addWidget(self.edit_box)
+        bl.addWidget(self.panel_tabs, 1)
+        dock.setWidget(both)
         dock.setMinimumWidth(400)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, dock)
 
@@ -528,6 +547,9 @@ class MainWindow(QMainWindow):
         self.pipe_tree.step_activated.connect(self.activate_step)
         self.pipe_tree.edit_requested.connect(self.begin_step_edit)
         self.pipe_tree.param_requested.connect(self.link_param_dialog)
+        self.pipe_tree.code_requested.connect(lambda name: self.begin_step_edit(name, code=True))
+        self.pipe_tree.script_input_requested.connect(self.add_script_input)
+        self.pipe_tree.script_input_rename_requested.connect(self.rename_script_input_dialog)
         self.pipe_tree.output_requested.connect(self.add_output)
         self.pipe_tree.output_rename_requested.connect(self.rename_output_dialog)
         self.pipe_tree.output_move_requested.connect(self.move_output)
@@ -575,7 +597,7 @@ class MainWindow(QMainWindow):
         self.pipe_tabs.addTab(self.pipe_table, "Bảng kết quả")
         lay.addWidget(self.pipe_tabs, 1)
         hint = QLabel("Kéo từ đầu ra (xanh) tới đầu vào (tím): nối dây. Kéo dòng tên bước: đổi thứ tự. Chuột phải: mọi thao tác khác. "
-                      "Bấm đúp tool: sửa tham số và ROI; bấm đúp Gauge: sửa dung sai. Phím L: đổi kiểu nhãn trên ảnh.")
+                      "Bấm đúp tool: sửa tham số, ROI, code; bấm đúp Gauge: sửa dung sai. Phím L: đổi kiểu nhãn trên ảnh.")
         hint.setStyleSheet("color: gray")
         hint.setWordWrap(True)
         lay.addWidget(hint)
@@ -643,6 +665,7 @@ class MainWindow(QMainWindow):
         self._action(p, "Chạy cả thư mục, ghi CSV…", "Ctrl+F6", self.open_batch_dialog)
         self._action(p, "Train lại Fixture trên ảnh này", "", self.train_pipeline)
         self._action(p, "Sửa dung sai Gauge đang chọn…", "", self.edit_gauge_dialog)
+        self._action(p, "Cho phép chạy code trong job…", "", self.allow_code)
         self._action(p, "Lưu job", "Ctrl+Shift+S", self.save_job)
         self._action(p, "Lưu job thành file khác…", "", self.save_pipeline_dialog)
         self._action(p, "Đóng Pipeline", "", self.close_pipeline)
@@ -1091,6 +1114,8 @@ class MainWindow(QMainWindow):
 
     def show_result(self, r: ToolResult):
         self.last_result = r
+        if self.editing is not None:
+            self._update_code_names()
         self.view.set_graphics((r.graphics if r.success else []) + self._template_graphic())
         if not r.success:
             self._show_error(r.message)
@@ -1217,7 +1242,7 @@ class MainWindow(QMainWindow):
             self.job_label.setToolTip("")
             return
         lost = len(p.unwired())
-        todo = [f"{lost} đầu vào chưa nối"] * bool(lost) + ["chưa train"] * (not p.trained)
+        todo = [f"{lost} đầu vào chưa nối"] * bool(lost) + ["chưa train"] * (not p.trained) + ["code chưa được phép chạy"] * (not p.code_allowed)
         warn = f"  ·  <span style='color:#e05050'>{', '.join(todo)}</span>" if todo else ""
         self.pipe_name.setText(f"<b>{escape(p.name)}</b> — {len(p.steps)} bước{note}{warn}")
         changes = self.unsaved_changes()
@@ -1307,6 +1332,7 @@ class MainWindow(QMainWindow):
         self._end_edit()
         self._leave_batch_dialog()
         pipe = job.pipeline
+        pipe.code_allowed = self._may_run_code(pipe, Path(path))
         self.pipeline, self.pipeline_result = pipe, None
         self.history.clear()
         self.job_path, self.run_config, self.job_notes = Path(path), job.run, job.notes
@@ -1446,6 +1472,8 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         for mode, text in GAUGE_MODES:
             menu.addAction(f"Gauge: {text}", lambda mode=mode: self.add_gauge_step(mode))
+        menu.addSeparator()
+        menu.addAction("Script: code Python tự viết", self.add_script_step)
         return menu
 
     def _job_state(self):
@@ -1625,9 +1653,17 @@ class MainWindow(QMainWindow):
         name = job_edit.free_name(self.pipeline, "g")
         return self._edit(f"thêm {name}", lambda: self._insert(job_edit.new_gauge(name, GAUGE.tool_cls(mode=mode))), name)
 
+    def add_script_step(self) -> bool:
+        if self.pipeline is None and not self.new_job():
+            return False
+        name = job_edit.free_name(self.pipeline, "script")
+        return self._edit(f"thêm {name}", lambda: self._insert(job_edit.new_script(name)), name)
+
     def _insert(self, step) -> str:
         # Gauge chỉ đọc kết quả, đặt cuối job thì nối được với mọi bước
-        job_edit.insert_step(self.pipeline, step, None if isinstance(step, GaugeStep) else self._insert_index())
+        job_edit.insert_step(self.pipeline, step, None if isinstance(step, (GaugeStep, ScriptStep)) else self._insert_index())
+        if isinstance(step, ScriptStep):
+            return "Kéo các số cần dùng thả vào tên bước này, rồi bấm đúp để viết code"
         return "Kéo dây vào các dòng \"chưa nối\"" + (", rồi bấm đúp để đặt dung sai" if isinstance(step, GaugeStep) else "")
 
     def remove_step(self, name: str) -> bool:
@@ -1695,21 +1731,122 @@ class MainWindow(QMainWindow):
     def move_output(self, name: str, by: int) -> bool:
         return self._edit(f"đổi chỗ cột {name}", lambda: job_edit.move_output(self.pipeline, name, by))
 
+    # --- code trong job (buổi 23) ---
+
+    def add_script_input(self, src: str, src_out: str, dst: str) -> bool:
+        return self._edit(f"đưa {src} ▸ {src_out} vào {dst}",
+                          lambda: f"Trong code: ctx.inp[\"{job_edit.add_script_input(self.pipeline, src, src_out, dst)}\"]", dst)
+
+    def rename_script_input_dialog(self, name: str, old: str):
+        new, ok = QInputDialog.getText(self, "Đổi tên đầu vào", "Tên mới (tên trong code được sửa theo):", text=old)
+        if ok:
+            self.rename_script_input(name, old, new)
+
+    def rename_script_input(self, name: str, old: str, new: str) -> bool:
+        if new.strip() == old:
+            return True
+        ok = self._edit(f"đổi tên đầu vào {old} thành {new.strip()}", lambda: job_edit.rename_script_input(self.pipeline, name, old, new), name, box=True)
+        if ok and self.pipeline.code_allowed:
+            code_trust.remember(c.text for c in self.pipeline.codes().values())
+        return ok
+
+    def _may_run_code(self, pipe: Pipeline, path: Path) -> bool:
+        """Job vừa đọc từ file: code trong đó có được chạy không. Không có ai ngồi trước màn hình để hỏi thì không chạy."""
+        codes = pipe.codes()
+        if not codes or app_paths.is_sample_job(path) or code_trust.trusted(c.text for c in codes.values()):
+            return True
+        return self.ask_unsaved and self._ask_run_code(codes, path.name)
+
+    def _ask_run_code(self, codes: dict[str, Script], where: str) -> bool:
+        if AllowCodeDialog(codes, where, self).exec() != QDialog.DialogCode.Accepted:
+            return False
+        code_trust.remember(c.text for c in codes.values())
+        return True
+
+    def allow_code(self) -> bool:
+        """Menu: đổi ý sau khi đã mở job mà không cho chạy code."""
+        p = self.pipeline
+        if p is None or p.code_allowed:
+            self.statusBar().showMessage("Chưa mở job nào" if p is None else "Code trong job này đang được phép chạy" if p.codes() else "Job này không có code")
+            return p is not None
+        if self._edit_in_the_way() or not self._ask_run_code(p.codes(), self.job_path.name if self.job_path else p.name):
+            return False
+        p.code_allowed = True
+        self._update_job_label()
+        self.run_pipeline()
+        return True
+
+    def _trust_own_code(self, name: str, script: Script | None):
+        """Code vừa gõ ở bước `name` là của người dùng nên được chạy. Nhưng job còn code lạ ở bước khác thì vẫn phải hỏi về những đoạn đó."""
+        others = {n: c for n, c in self.pipeline.codes().items() if n != name}
+        if not self.pipeline.code_allowed and (code_trust.trusted(c.text for c in others.values()) or self._ask_run_code(others, self.pipeline.name)):
+            self.pipeline.code_allowed = True
+        if script is not None:
+            code_trust.remember([script.text])
+
+    def _show_code_of(self, step: ToolStep | ScriptStep):
+        """Đưa code của bước lên tab Code."""
+        if isinstance(step, ScriptStep):
+            script, entry, what = step.script, RUN, "Script. Chạy một lần trên mỗi ảnh, dùng các số kéo vào bước này."
+        else:
+            script, entry, what = step.code, AFTER_RUN, f"{step.tool.name}. Chạy ngay sau khi tool đo xong. Số đo gốc không đổi được, code chỉ thêm số mới."
+        self.code_panel.show_code(f"{step.name}: {what}", entry, script, [], self._try_code)
+        self._update_code_names()
+
+    def _update_code_names(self):
+        """Danh sách "Code đọc được" theo ảnh đang mở."""
+        step = self.editing.step
+        st = self.pipeline_result.steps.get(step.name) if self.pipeline_result is not None else None
+        if isinstance(step, ScriptStep):
+            steps = self.pipeline_result.steps if self.pipeline_result is not None else {}
+            names = []
+            for k in step.inputs:
+                try:
+                    value = f"{script_inputs(ScriptStep(step.name, None, (k,)), steps)[k.name]:.6g}"
+                except (ValueError, KeyError):
+                    value = "không có"
+                names.append((f'ctx.inp["{k.name}"]', value))
+        else:
+            r = self.last_result or (st.result if st is not None else None)
+            values = {k: v for k, v in r.values.items() if k not in r.code_units} if r is not None else {}
+            names = readable(values)
+            if r is not None and r.pose is not None:
+                names += [(f"ctx.pose.{n}", f"{getattr(r.pose, n):.6g}") for n in ("tx", "ty", "angle_deg")]
+        self.code_panel.set_names(names)
+
+    def _try_code(self, script: Script) -> ScriptRun:
+        """Nút "Chạy thử": code đang gõ, trên ảnh đang mở, với tham số và ROI đang có trên bảng. Không đụng vào job."""
+        step = self.editing.step
+        if isinstance(step, ScriptStep):
+            if self.pipeline_result is None:
+                raise ValueError("Chưa chạy job trên ảnh nào")
+            return run_step_script(script, script_inputs(step, self.pipeline_result.steps))
+        r = self.last_result or self.run_tool()
+        if r is None or not r.success:
+            raise ValueError(f"{step.name} chưa đo được trên ảnh này nên không có số cho code dùng" + (f": {r.message}" if r is not None else ""))
+        return run_tool_script(script, r)
+
     # --- sửa tool đã nằm trong job (buổi 22) ---
 
     def activate_step(self, name: str):
         """Bấm đúp một bước: Gauge mở dung sai, tool lên bảng điều khiển để sửa."""
         step = self.pipeline.step(name)
-        if isinstance(step, ToolStep):
+        if isinstance(step, (ToolStep, ScriptStep)):
             self.begin_step_edit(name)
         elif isinstance(step, GaugeStep):
             self.edit_gauge_dialog()
 
-    def begin_step_edit(self, name: str) -> bool:
+    def begin_step_edit(self, name: str, code: bool = False) -> bool:
+        """code=True: mở thẳng tab Code."""
+        if self.editing is not None and self.editing.step.name == name:
+            self.panel_tabs.setCurrentIndex(1 if code or self.editing.is_script else 0)
+            return True
         if self._edit_in_the_way():
             return False
         step = self.pipeline.step(name)
         why = ""
+        if isinstance(step, ScriptStep):
+            return self._begin_script_edit(step)
         if self.image is None:
             why = "mở ảnh trước, vì ROI phải chỉnh trên ảnh"
         elif step.tool.name not in TOOLS:
@@ -1733,11 +1870,29 @@ class MainWindow(QMainWindow):
             e.form = self.form.values()
         finally:
             self._loading = False
+        self._show_code_of(step)
+        e.code = self.code_panel.text()
+        self.panel_tabs.setCurrentIndex(1 if code else 0)
         self.tool_combo.setEnabled(False)            # đổi loại tool là bước khác: xóa bước này rồi thêm bước mới
         self.edit_box.setTitle(f"Đang sửa bước {name}")
         self.edit_box.show()
         self._run_edit()
         self.statusBar().showMessage(f"Sửa {name} ở bảng bên phải rồi bấm Áp dụng vào job. Job chưa đổi gì")
+        return True
+
+    def _begin_script_edit(self, step: ScriptStep) -> bool:
+        if self.image is not None and (self.result_image is not self.image or self.pipeline_result is None):
+            self.run_pipeline()
+        self.editing = StepEdit(step, None)
+        self._show_code_of(step)
+        self.editing.code = self.code_panel.text()
+        self.panel_tabs.setTabEnabled(0, False)      # bước Script không có tham số, không có ROI
+        self.panel_tabs.setCurrentIndex(1)
+        self.edit_box.setTitle(f"Đang sửa bước {step.name}")
+        self.edit_note.setText("Job chỉ đổi khi bấm Áp dụng.")
+        self.edit_box.show()
+        self.code_panel.edit.setFocus()
+        self.statusBar().showMessage(f"Viết code cho {step.name} rồi bấm Áp dụng vào job. Job chưa đổi gì")
         return True
 
     def _place_edit(self):
@@ -1791,7 +1946,7 @@ class MainWindow(QMainWindow):
     def _hold_edit_roi(self):
         """Ghi ROI đang vẽ về tọa độ ảnh train."""
         e = self.editing
-        if e.why or self.view.roi == e.shape:
+        if e.is_script or e.why or self.view.roi == e.shape:
             return
         roi = self.view.roi.to_roi() if self.view.roi is not None else None
         e.roi_train = roi if roi is None or e.T is None else roi.transformed(e.T.inverse())
@@ -1800,6 +1955,9 @@ class MainWindow(QMainWindow):
     def _carry_edit_to_new_image(self):
         """Đổi ảnh giữa lúc đang sửa: chạy job để biết vật nằm đâu, rồi đặt ROI đang sửa theo vật. Nhờ vậy chỉnh một tham số trên nhiều ảnh được."""
         self.run_pipeline()
+        if self.editing.is_script:
+            self._update_code_names()
+            return
         self._loading = True
         try:
             self._place_edit()
@@ -1809,7 +1967,11 @@ class MainWindow(QMainWindow):
 
     def _edit_dirty(self) -> bool:
         e = self.editing
-        return e is not None and (e.moved or self.view.roi != e.shape or self.form.values() != e.form
+        return e is not None and (self.code_panel.text() != e.code or self._tool_dirty())
+
+    def _tool_dirty(self) -> bool:
+        e = self.editing
+        return not e.is_script and (e.moved or self.view.roi != e.shape or self.form.values() != e.form
                                   or (e.template is not None and self.template is not e.template))
 
     def _edit_in_the_way(self) -> bool:
@@ -1829,22 +1991,30 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Không có gì thay đổi")
             return True
         name = e.step.name
-        if e.why and self.view.roi is not None:
+        code_changed, tool_changed = self.code_panel.text() != e.code, self._tool_dirty()
+        try:
+            script = self.code_panel.script()
+        except ScriptError as exc:
+            self.panel_tabs.setCurrentIndex(1)
+            self.code_panel.show_error(exc)
+            self._refused(str(exc))
+            return False
+        if tool_changed and e.why and self.view.roi is not None:
             QMessageBox.warning(self, "Chưa áp dụng được", f"ROI vẽ trên ảnh này không quy về ảnh train được: {e.why}")
             return False
-        self._hold_edit_roi()
-        wired = {k.param for k in e.step.links}
-        # chỉ lấy ô người dùng đổi: ô số làm tròn theo số lẻ hiển thị, lấy hết thì tham số không ai đụng tới cũng bị làm tròn
-        changed = {k: v for k, v in self.form.values().items() if v != e.form[k] and k not in wired}
-        try:
-            tool = self.spec().create({**e.step.tool.get_params(), **changed}, template=self.template)
-        except (ValueError, TypeError) as exc:
-            QMessageBox.warning(self, "Tham số không hợp lệ", str(exc))
+        tool = self._edited_tool() if tool_changed else None
+        if tool_changed and tool is None:
             return False
 
         def change():
-            again = job_edit.replace_tool(self.pipeline, name, tool, e.roi_train)
+            again = job_edit.replace_tool(self.pipeline, name, tool, e.roi_train) if tool_changed else []
+            if code_changed:
+                before = set(self.pipeline.untrained())
+                job_edit.set_code(self.pipeline, name, script)
+                again += [n for n in self.pipeline.untrained() if n not in before]
             return f"Train lại {', '.join(again)} vì lấy vị trí từ bước này" if again else ""
+        if code_changed:
+            self._trust_own_code(name, script)
         self.editing = None                          # để _edit không tự chặn chính nó
         if not self._edit(f"sửa {name}", change, name, box=True):
             self.editing = e
@@ -1854,6 +2024,19 @@ class MainWindow(QMainWindow):
         self._pipeline_row_selected()
         self.statusBar().showMessage(text)
         return True
+
+    def _edited_tool(self):
+        """Tool với những tham số người dùng vừa đổi trên bảng. Sai thì báo, trả None."""
+        e = self.editing
+        self._hold_edit_roi()
+        wired = {k.param for k in e.step.links}
+        # chỉ lấy ô người dùng đổi: ô số làm tròn theo số lẻ hiển thị, lấy hết thì tham số không ai đụng tới cũng bị làm tròn
+        changed = {k: v for k, v in self.form.values().items() if v != e.form[k] and k not in wired}
+        try:
+            return self.spec().create({**e.step.tool.get_params(), **changed}, template=self.template)
+        except (ValueError, TypeError) as exc:
+            QMessageBox.warning(self, "Tham số không hợp lệ", str(exc))
+            return None
 
     def cancel_step_edit(self):
         if self.editing is not None:
@@ -1869,6 +2052,9 @@ class MainWindow(QMainWindow):
 
     def _close_edit_panel(self):
         self.edit_box.hide()
+        self.code_panel.clear()
+        self.panel_tabs.setTabEnabled(0, True)
+        self.panel_tabs.setCurrentIndex(0)
         self.tool_combo.setEnabled(True)
         for p in self.form.params:
             self.form.widgets[p.name].setEnabled(True)
@@ -1916,7 +2102,8 @@ class MainWindow(QMainWindow):
             v = r.values
             return f"dời ({v['dx']:+.2f}, {v['dy']:+.2f}) px, xoay {v['dangle_deg']:+.3f}°"
         spec = PIPELINE_SPECS.get(r.tool_name)
-        text = spec.summary(r) if spec else ""
+        code = [f"{n} = {r.values[n]:.6g} {unit}".rstrip() for n, unit in r.code_units.items()]
+        text = "   ·   ".join(t for t in (spec.summary(r) if spec else "", *code) if t)
         if r.message:
             text = f"{text} · {r.message}" if text else r.message
         return text
@@ -1926,7 +2113,9 @@ class MainWindow(QMainWindow):
         self.pipe_table.setRowCount(len(steps))
         for i, step in enumerate(steps):
             st = res.steps.get(step.name) if res else None
-            if isinstance(step, GaugeStep):
+            if isinstance(step, ScriptStep):
+                tool = "Script ← " + ", ".join(f"{k.name} = {k.source or 'chưa nối'} ▸ {k.output}" for k in step.inputs)
+            elif isinstance(step, GaugeStep):
                 src = f"{step.sources[0]}.{step.field}" if step.field else ", ".join(s or "chưa nối" for s in step.sources)
                 tool = f"Gauge {step.tool.mode} ← {src}"
             else:
@@ -1984,6 +2173,10 @@ class MainWindow(QMainWindow):
             rows_ = [["gốc x", f"{v['x']:.3f}"], ["gốc y", f"{v['y']:.3f}"], ["góc (°)", f"{v['angle_deg']:.3f}"],
                      ["dời x so với train", f"{v['dx']:+.3f}"], ["dời y so với train", f"{v['dy']:+.3f}"],
                      ["xoay so với train (°)", f"{v['dangle_deg']:+.3f}"], ["nguồn", ", ".join(v["sources"])]]
+        elif st.kind == "script" and r.success:
+            cols = ["đầu ra của code", "giá trị"]
+            rows_ = [[n, f"{r.values[n]:.6g} {unit}".rstrip()] for n, unit in r.code_units.items()]
+            rows_ += [] if r.passed is None else [["kết luận", "ĐẠT" if r.passed else "KHÔNG ĐẠT"]]
         elif r.success and r.tool_name in PIPELINE_SPECS:
             cols, rows_ = PIPELINE_SPECS[r.tool_name].table(r)
         else:
@@ -1997,7 +2190,7 @@ class MainWindow(QMainWindow):
                 item = QTableWidgetItem(str(val))
                 item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 self.table.setItem(i, j, item)
-        self.plot.set_data(r.values if r.success else None)
+        self.plot.set_data(r.values if r.success and st.kind != "script" else None)
 
     # ------------------------------------------------------------------ thanh trạng thái
 

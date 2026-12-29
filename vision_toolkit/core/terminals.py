@@ -48,13 +48,15 @@ class Terminal:
     label     chữ hiện trên cây, rỗng = dùng name
     unit      đơn vị để hiển thị
     tip       giải thích khi rê chuột
-    optional  đầu vào không nối vẫn chạy được"""
+    optional  đầu vào không nối vẫn chạy được
+    by_code   đầu ra do code trong job tính, không phải số đo gốc của tool (buổi 23)"""
     name: str
     type: str
     label: str = ""
     unit: str = ""
     tip: str = ""
     optional: bool = False
+    by_code: bool = False
 
     @property
     def text(self) -> str:
@@ -65,7 +67,7 @@ class Terminal:
 class Node:
     key: str                          # tên bước, hoặc IMAGE_NODE / CALIB_NODE
     title: str
-    kind: str                         # "source" | "tool" | "fixture" | "gauge" | "outputs"
+    kind: str                         # "source" | "tool" | "fixture" | "gauge" | "script" | "outputs"
     tool_name: str
     inputs: tuple[Terminal, ...] = ()
     outputs: tuple[Terminal, ...] = ()
@@ -103,7 +105,7 @@ class Graph:
 # Tên bước không thể trùng ba khóa này: tên bước không bắt đầu bằng "@" trong job nào sinh ra từ phần mềm, và nếu có thì
 # job_graph báo lỗi thay vì vẽ sai.
 IMAGE_NODE, CALIB_NODE, OUTPUTS_NODE = "@image", "@calib", "@outputs"
-PARAM_IN, OUTPUT_IN = "param:", "out:"            # tên đầu vào: "param:threshold" của một tool, "out:rong_ranh" của [Outputs] (buổi 22)
+PARAM_IN, OUTPUT_IN, SCRIPT_IN = "param:", "out:", "in:"            # tên đầu vào: "param:threshold" của một tool, "out:rong_ranh" của [Outputs] (buổi 22)
 IMAGE_OUT = Terminal("image", IMAGE, "Ảnh", tip="Ảnh xám đang mở")
 CALIB_OUT = Terminal("calib", CALIB, "px → mm", tip="Phép đổi pixel sang mm gắn trong job")
 IMAGE_IN = Terminal("image", IMAGE, "Ảnh")
@@ -130,7 +132,7 @@ def _pick_output(node: Node, want: str) -> str:
 
 def job_graph(pipeline) -> Graph:
     """Pipeline → các bước với đầu nối và dây. Thứ tự giữ nguyên thứ tự chạy, nên dây luôn đi từ trên xuống."""
-    from .pipeline import UNWIRED, FixtureStep, GaugeStep          # pipeline import tool, tool import module này: nạp muộn để khỏi vòng tròn
+    from .pipeline import UNWIRED, FixtureStep, GaugeStep, ScriptStep          # pipeline import tool, tool import module này: nạp muộn để khỏi vòng tròn
     nodes: list[Node] = [Node(IMAGE_NODE, "Ảnh vào", "source", "", outputs=(IMAGE_OUT,))]
     links: list[Link] = []
     if any(n in (IMAGE_NODE, CALIB_NODE, OUTPUTS_NODE) for n in pipeline.names()):
@@ -142,7 +144,7 @@ def job_graph(pipeline) -> Graph:
     for s in pipeline.steps:
         if isinstance(s, GaugeStep) and s.field:
             extra.setdefault(s.sources[0], []).append(s.field)
-        for k in getattr(s, "links", ()):
+        for k in (*getattr(s, "links", ()), *getattr(s, "inputs", ())):
             extra.setdefault(k.source, []).append(k.output)
     for o in pipeline.outputs:
         extra.setdefault(o.source, []).append(o.output)
@@ -161,7 +163,14 @@ def job_graph(pipeline) -> Graph:
                 inputs += (CALIB_IN,)
                 if pipeline.calibration is not None:
                     connect(CALIB_NODE, CALIB_OUT.name, s.name, CALIB_IN)
-            node = Node(s.name, s.name, "gauge", s.tool.name, inputs, _with_extra(s.tool.outputs(s.field), extra.get(s.name, [])))
+            node = Node(s.name, s.name, "gauge", s.tool.name, inputs, _with_extra(_gauge_outputs(s, done), extra.get(s.name, [])))
+        elif isinstance(s, ScriptStep):
+            inputs = tuple(Terminal(SCRIPT_IN + k.name, NUMBER, k.name, tip=f"Trong code: ctx.inp[\"{k.name}\"]") for k in s.inputs)
+            for term, k in zip(inputs, s.inputs):
+                if k.source != UNWIRED:
+                    connect(k.source, k.output, s.name, term)
+            outputs = _code_outputs(s.script, "") + ((PASSED,) if s.script and s.script.judges else ())
+            node = Node(s.name, s.name, "script", "Script", inputs, _with_extra(outputs, extra.get(s.name, [])))
         else:
             lost = s.fixture == UNWIRED            # mất dây (Fixture bị xóa) khác với "đứng yên theo ảnh": phải nối lại
             inputs = (IMAGE_IN,) + ((replace(ROI_IN, optional=not lost),) if s.roi is not None else ())
@@ -174,7 +183,7 @@ def job_graph(pipeline) -> Graph:
                 inputs += (term,)
                 if k.source != UNWIRED:
                     connect(k.source, k.output, s.name, term)
-            node = Node(s.name, s.name, "tool", s.tool.name, inputs, _with_extra(s.tool.outputs(), extra.get(s.name, [])))
+            node = Node(s.name, s.name, "tool", s.tool.name, inputs, _with_extra(s.tool.outputs() + _code_outputs(s.code, " (từ code)"), extra.get(s.name, [])))
         for term, src in zip(inputs, getattr(s, "sources", ())):
             if src == UNWIRED:
                 continue
@@ -191,6 +200,22 @@ def job_graph(pipeline) -> Graph:
             connect(o.source, o.output, OUTPUTS_NODE, term)
     nodes.append(Node(OUTPUTS_NODE, "[Outputs]", "outputs", "", tuple(terms)))
     return Graph(tuple(nodes), tuple(links))
+
+
+def _code_outputs(script, suffix: str) -> tuple[Terminal, ...]:
+    """Đầu ra do code của người dùng tạo, đọc từ code nên có trước khi chạy ảnh nào (buổi 23)."""
+    return tuple(Terminal(n, NUMBER, n + suffix, unit, "Tính bằng code, không phải số đo gốc của tool", by_code=True) for n, unit in script.outputs) if script else ()
+
+
+def _gauge_outputs(step, done: dict[str, Node]) -> tuple[Terminal, ...]:
+    """Gauge đoán đơn vị theo tên số đo ("width" là px). Số do code tính thì đơn vị ghi trong code, không đoán."""
+    outputs = step.tool.outputs(step.field)
+    if not step.field or step.sources[0] not in done or step.tool.needs_calibration:
+        return outputs
+    src = done[step.sources[0]].output(step.field)
+    if src is None or not src.by_code:
+        return outputs
+    return tuple(replace(t, unit=src.unit) if t.type == NUMBER else t for t in outputs)
 
 
 def _with_extra(outputs: tuple[Terminal, ...], fields: list[str]) -> tuple[Terminal, ...]:

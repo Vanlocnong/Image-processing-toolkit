@@ -15,6 +15,7 @@ Sửa job (buổi 21): cây chỉ PHÁT YÊU CẦU (connect_requested, move_requ
     kéo từ dòng đầu ra  → thả vào dòng đầu vào     nối dây (kéo ngược lại cũng được)
     kéo từ dòng tên bước → thả giữa hai bước        đổi thứ tự
     kéo một số → thả vào TÊN một bước tool          cho tham số của tool đó nhận số này (buổi 22; viewer mở hộp thoại đặt giới hạn)
+    kéo một số → thả vào TÊN một bước Script        thêm một đầu vào cho code (buổi 23)
     kéo một số → thả vào [Outputs]                  báo số đó ra ngoài
 
 Tham số chỉ hiện trên cây khi đã có dây: Blob có 11 tham số, hiện hết thì cây dài gấp ba mà hầu hết không bao giờ nối.
@@ -28,14 +29,14 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QHeaderView, QMenu, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTreeWidget,
                                QToolTip, QTreeWidgetItem)
 
-from ..core.job_edit import connect_error, move_error, move_range, output_error, param_error
+from ..core.job_edit import connect_error, move_error, move_range, output_error, param_error, script_input_error
 from ..core.links import fmt
 from ..core.pipeline import PipelineResult, ToolStep
-from ..core.terminals import (BOOL, IMAGE, NUMBER, OUTPUT_IN, OUTPUTS_NODE, PARAM_IN, ROI_IN, TRANSFORM, TYPE_LABELS, Graph, Link, Node, Terminal, job_graph, read_output)
+from ..core.terminals import (BOOL, IMAGE, NUMBER, OUTPUT_IN, OUTPUTS_NODE, PARAM_IN, ROI_IN, SCRIPT_IN, TRANSFORM, TYPE_LABELS, Graph, Link, Node, Terminal, job_graph, read_output)
 from ..core.fixture import offset_from_train
 
 NODE, TERM, IS_INPUT = (Qt.ItemDataRole.UserRole + i for i in range(3))
-STEP_KINDS = ("tool", "fixture", "gauge")       # còn lại: "source" (Ảnh vào, Hiệu chuẩn) và "outputs", không phải bước chạy
+STEP_KINDS = ("tool", "fixture", "gauge", "script")       # còn lại: "source" (Ảnh vào, Hiệu chuẩn) và "outputs", không phải bước chạy
 NEW = "+"                                      # thả vào dòng tên để tạo đầu nối mới, chứ không phải vào một đầu nối có sẵn
 ROW_H, ARROW_W, GAP, LANE_W = 21, 22, 10, 9
 
@@ -153,6 +154,9 @@ class JobTree(QTreeWidget):
     disconnect_requested = Signal(str, str)             # bước nhận, đầu vào
     move_requested = Signal(str, int)
     param_requested = Signal(str, str, str, str)        # bước nguồn, đầu ra, bước nhận, tham số; rỗng = để người dùng chọn trong hộp thoại
+    script_input_requested = Signal(str, str, str)      # bước nguồn, đầu ra, bước Script: thêm đầu vào mới
+    script_input_rename_requested = Signal(str, str)    # bước Script, tên đầu vào
+    code_requested = Signal(str)                        # mở tab Code của bước
     output_requested = Signal(str, str)                 # bước, đầu ra: thêm vào [Outputs]
     output_rename_requested = Signal(str)
     output_move_requested = Signal(str, int)
@@ -199,6 +203,8 @@ class JobTree(QTreeWidget):
             self.param_requested.emit("", "", key, name.removeprefix(PARAM_IN))
         elif name and name.startswith(OUTPUT_IN):
             self.output_rename_requested.emit(name.removeprefix(OUTPUT_IN))
+        elif name and name.startswith(SCRIPT_IN):
+            self.script_input_rename_requested.emit(key, name.removeprefix(SCRIPT_IN))
         elif it.data(0, NODE).kind in STEP_KINDS:
             self.step_activated.emit(key)
 
@@ -292,6 +298,8 @@ class JobTree(QTreeWidget):
                 parts.append((node.tool_name, c["dim"], False))
             if node.key == OUTPUTS_NODE and not node.inputs:
                 parts.append(("kéo số cần báo ra vào đây", c["dim"], False))
+            if node.kind == "script" and not node.inputs:
+                parts.append(("kéo số cần dùng vào đây", c["dim"], False))
             if st is not None:
                 color = c["ok"] if st.status == "OK" else c["dim"] if st.skipped else c["bad"]
                 parts.append(("dot", color, False))
@@ -560,6 +568,7 @@ class JobTree(QTreeWidget):
         out = {}
         if type_ == NUMBER:
             out = {n.key: param_error(self._pipeline, key, name, n.key) for n in self.graph.nodes if n.kind == "tool"}
+            out |= {n.key: script_input_error(self._pipeline, key, name, n.key) for n in self.graph.nodes if n.kind == "script"}
         if type_ in (NUMBER, BOOL):
             out[OUTPUTS_NODE] = output_error(self._pipeline, key, name)
         return out
@@ -641,6 +650,8 @@ class JobTree(QTreeWidget):
         """Dây vào tham số cần thêm giới hạn nên đi đường khác với dây thường."""
         if dst_in == NEW and dst == OUTPUTS_NODE:
             self.output_requested.emit(src, src_out)
+        elif dst_in == NEW and self.graph.node(dst).kind == "script":
+            self.script_input_requested.emit(src, src_out, dst)
         elif dst_in == NEW:
             self.param_requested.emit(src, src_out, dst, "")
         elif dst_in.startswith(PARAM_IN):
@@ -726,8 +737,10 @@ class JobTree(QTreeWidget):
         if key == Qt.Key.Key_Delete:
             if name is None:
                 self.remove_requested.emit(step)
-            elif is_input and (name.startswith(PARAM_IN) or self.links_of(step, it.data(0, TERM), True)):
+            elif is_input and (name.startswith((PARAM_IN, SCRIPT_IN)) or self.links_of(step, it.data(0, TERM), True)):
                 self.disconnect_requested.emit(step, name)
+        elif key == Qt.Key.Key_F2 and name and name.startswith(SCRIPT_IN):
+            self.script_input_rename_requested.emit(step, name.removeprefix(SCRIPT_IN))
         elif key == Qt.Key.Key_F2:
             self.rename_requested.emit(step)
         elif alt and key in (Qt.Key.Key_Up, Qt.Key.Key_Down):
@@ -777,6 +790,8 @@ class JobTree(QTreeWidget):
                 if node.kind == "tool":
                     menu.addAction("Sửa tham số và ROI…", lambda: self.edit_requested.emit(node.key))
                     menu.addAction("Cho tham số nhận số đo…", lambda: self.param_requested.emit("", "", node.key, ""))
+                if node.kind in ("tool", "script"):
+                    menu.addAction("Viết code…", lambda: self.code_requested.emit(node.key))
                     menu.addSeparator()
                 menu.addAction("Đổi tên…\tF2", lambda: self.rename_requested.emit(node.key))
                 menu.addAction("Đưa lên\tAlt+↑", lambda: self.nudge(-1))
@@ -810,7 +825,7 @@ class JobTree(QTreeWidget):
             sub.addAction(f"{other.title} ▸ {t.text}", lambda args=args: self._request_wire(*args))
         for key, why in ({} if is_input else self.head_errors(*here)).items():
             if not why:
-                text = "[Outputs]" if key == OUTPUTS_NODE else f"{key} ▸ một tham số…"
+                text = "[Outputs]" if key == OUTPUTS_NODE else f"{key} ▸ một " + ("đầu vào mới" if self.graph.node(key).kind == "script" else "tham số…")
                 sub.addAction(text, lambda args=here + (key, NEW): self._request_wire(*args))
         if sub.isEmpty():
             sub.addAction("(không có đầu nối nào hợp)").setEnabled(False)
@@ -819,6 +834,10 @@ class JobTree(QTreeWidget):
         if term.name.startswith(PARAM_IN):
             menu.addAction("Sửa hệ số và giới hạn…", lambda: self.param_requested.emit("", "", node.key, term.name.removeprefix(PARAM_IN)))
             menu.addAction("Bỏ dây, dùng giá trị cố định\tDelete", lambda: self.disconnect_requested.emit(*here))
+            return
+        if term.name.startswith(SCRIPT_IN):
+            menu.addAction("Đổi tên đầu vào…\tF2", lambda: self.script_input_rename_requested.emit(node.key, term.name.removeprefix(SCRIPT_IN)))
+            menu.addAction("Bỏ đầu vào này\tDelete", lambda: self.disconnect_requested.emit(*here))
             return
         step = self._pipeline.step(node.key)
         if term.name == ROI_IN.name and isinstance(step, ToolStep):

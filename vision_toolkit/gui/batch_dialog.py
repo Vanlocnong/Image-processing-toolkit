@@ -36,6 +36,7 @@ class BatchWorker(QThread):
     def __init__(self, pipeline: Pipeline, source: FolderSource, folder: Path, config: RunConfig, parent=None):
         super().__init__(parent)
         self.pipeline = Pipeline.from_dict(pipeline.to_dict())
+        self.pipeline.code_allowed = pipeline.code_allowed      # bản sao chạy trong lô theo đúng quyền của job đang mở
         self.source, self.folder, self.config = source, folder, config
 
     def run(self):

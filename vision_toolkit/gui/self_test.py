@@ -238,6 +238,30 @@ def run(report_path: str | Path, screenshot: str | Path | None = None) -> int:
         finally:
             fresh.close()
 
+    def code_in_job():
+        """Buổi 23: code sau tool và bước Script chạy được, module cho phép có đủ trong gói, vòng lặp vô tận bị dừng."""
+        from ..core.script import MODULES, Script, ScriptError, run_tool_script
+        from ..core.tool import ToolResult
+        fresh = MainWindow()
+        try:
+            assert fresh.load_pipeline_file(app_paths.bundled_jobs_dir() / "buoi23_code.json")
+            for stem, want in (("train", DAT), ("loi_lo_nho", KHONG_DAT)):
+                assert fresh.open_image(root / "samples" / "plate" / f"{stem}.png")
+                res = fresh.pipeline_result
+                assert res.verdict == want, f"{stem} ra {res.verdict}, đúng phải là {want}"
+                for name, value in res.outputs.items():
+                    numbers[f"code.{stem}.{name}"] = float(value)
+        finally:
+            fresh.close()
+        lines = "".join(f"import {m}\n" for m in MODULES)
+        got = run_tool_script(Script(lines + "def after_run(ctx):\n    ctx.out['x'] = statistics.mean([1, numpy.sqrt(9.0)])"), ToolResult("t"))
+        assert got.values == {"x": 2.0}, got.values
+        try:
+            run_tool_script(Script("def after_run(ctx):\n    ctx.out['x'] = 1\n    while True: pass"), ToolResult("t"))
+        except ScriptError as exc:
+            return f"dừng vòng lặp vô tận: {exc}"
+        raise AssertionError("vòng lặp vô tận không bị dừng")
+
     def user_dir_writable():
         d = app_paths.user_jobs_dir()
         d.mkdir(parents=True, exist_ok=True)
@@ -266,6 +290,7 @@ def run(report_path: str | Path, screenshot: str | Path | None = None) -> int:
         check("cây tool", tool_tree)
         check("sửa job trên cây", edit_job)
         check("số đo vào tham số, [Outputs], sửa tool", linked_params)
+        check("code trong job", code_in_job)
         check("ghi được vào thư mục người dùng", user_dir_writable)
         check("có đủ ảnh mẫu và icon", lambda: _bundled(root))
         check("không mượn file ngoài gói", self_contained)

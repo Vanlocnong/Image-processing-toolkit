@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from vision_toolkit.core import RectROI
-from vision_toolkit.core.pipeline import Pipeline
+from vision_toolkit.core.pipeline import Pipeline, ScriptStep
 from vision_toolkit.core.terminals import (ACCEPTS, CALIB_NODE, IMAGE_NODE, LINE, POINT, TYPE_LABELS, can_connect, job_graph,
                                            read_output)
 from vision_toolkit.core.tool import ResultTool, Tool
@@ -30,6 +30,7 @@ def graph_of(path):
 
 def run_job(path):
     job = load_job(path)
+    job.pipeline.code_allowed = True                                      # job mẫu của dự án, code tự viết
     return job.pipeline, job.pipeline.run(load_gray(ROOT / job.image))
 
 
@@ -59,7 +60,9 @@ def test_wires_match_what_the_pipeline_uses(path):
     g = job_graph(p)
     for s in p.steps:
         got = [k.src for k in g.links if k.dst == s.name]
-        if hasattr(s, "sources"):
+        if isinstance(s, ScriptStep):
+            want = [i.source for i in s.inputs]
+        elif hasattr(s, "sources"):
             want = list(s.sources) + ([CALIB_NODE] if getattr(getattr(s, "tool", None), "needs_calibration", False) else [])
         else:
             want = [IMAGE_NODE] + ([s.fixture] if s.fixture else []) + [k.source for k in s.links]

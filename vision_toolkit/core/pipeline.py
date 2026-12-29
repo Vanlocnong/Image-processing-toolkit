@@ -1,6 +1,6 @@
 """Pipeline — chạy tuần tự nhiều bước, bước sau dùng kết quả bước trước (buổi 11, Giai đoạn 4).
 
-Ba loại bước:
+Bốn loại bước:
 
     ToolStep(name, tool, roi, fixture=None)
         chạy tool trên ảnh. Nếu có `fixture` (tên một FixtureStep phía trên): ROI vẽ trên ảnh train được
@@ -11,6 +11,8 @@ Ba loại bước:
           2 nguồn  : gốc = điểm 1, trục x hướng về điểm 2 (vị trí + góc từ hai điểm xa nhau)
     GaugeStep(name, tool, sources, field=None)          (buổi 12)
         không xử lý ảnh: đo từ kết quả 1 hoặc 2 bước phía trên (kể cả Fixture) rồi so dung sai ⇒ passed.
+    ScriptStep(name, script, inputs)                    (buổi 23)
+        chạy code Python của người dùng trên vài số lấy từ các bước phía trên.
 
 Ví dụ (giống job VisionPro: PMAlign → Fixture → Caliper/Blob):
 
@@ -28,6 +30,7 @@ Ví dụ (giống job VisionPro: PMAlign → Fixture → Caliper/Blob):
 
 Số đo chạy vào tham số (buổi 22): ToolStep.links, mỗi dây một ParamLink (core/links.py). Mỗi lần chạy, tool được CHÉP ra rồi mới đặt tham số
 mới, nên giá trị của ảnh này không dính sang ảnh sau, và job lưu ra file vẫn là giá trị người dùng đặt.
+Code của tool (buổi 23): ToolStep.code chạy ngay sau tool, thêm đầu ra mới vào kết quả của bước đó (core/script.py).
 Mục [Outputs] (buổi 22): Pipeline.outputs, những số được chọn để báo ra. Không ảnh hưởng tới kết luận ĐẠT / KHÔNG ĐẠT.
 
 Nguyên tắc AN TOÀN: Fixture không đặt được (không thấy dấu định vị) ⇒ mọi bước dùng nó bị BỎ QUA và báo lỗi,
@@ -44,7 +47,8 @@ import numpy as np
 
 from ..calibration.pixel_to_mm import Calibration, CalibrationError
 from .fixture import Fixture, FixtureError, offset_from_train, pose_from_points, pose_from_result
-from .links import JobOutput, ParamLink, Received, fmt, number_at
+from .links import JobOutput, ParamLink, Received, ScriptInput, fmt, number_at
+from .script import AFTER_RUN, RUN, Script, run_step_script, run_tool_script
 from .terminals import BOOL, FIXTURE_ONE, FIXTURE_TWO, ROI_IN, Terminal, read_output
 from .roi import ROI, AnnulusROI, CircleROI, PolygonROI, RectROI, RotatedRectROI
 from .tool import Graphic, ResultTool, Tool, ToolResult
@@ -57,13 +61,15 @@ COLOR_AXIS_Y = (80, 220, 80)       # trục y của fixture (lục)
 DAT, KHONG_DAT, LOI = "ĐẠT", "KHÔNG ĐẠT", "LỖI"      # kết luận cho cả ảnh: viewer, CSV, tự kiểm tra dùng chung
 
 FORMAT = "vision_toolkit.pipeline"
-VERSION = 5                        # 2 (buổi 12): thêm bước "gauge" · 3 (buổi 18): có hiệu chuẩn mm · 4 (buổi 21): có đầu vào chưa nối
-#                                    5 (buổi 22): có dây vào tham số hoặc mục [Outputs].
+VERSION = 6                        # 2 (buổi 12): thêm bước "gauge" · 3 (buổi 18): có hiệu chuẩn mm · 4 (buổi 21): có đầu vào chưa nối
+#                                    5 (buổi 22): có dây vào tham số hoặc mục [Outputs] · 6 (buổi 23): có code.
 #                                    Luôn ghi số nhỏ nhất đủ dùng.
 
 # Đầu vào CẦN nối mà chưa nối (buổi 21: job đang dựng dở, hoặc bước nguồn vừa bị xóa). Bước đó báo LỖI khi chạy.
 # Khác None ở `ToolStep.fixture`: None là người dùng CHỌN cho ROI đứng yên theo ảnh.
 UNWIRED = ""
+
+CODE_OFF = "Code trong job chưa được phép chạy (menu Pipeline ▸ Cho phép chạy code trong job)"
 
 
 @dataclass
@@ -73,6 +79,7 @@ class ToolStep:
     roi: ROI | None = None            # vẽ trên ảnh TRAIN (tọa độ ảnh train)
     fixture: str | None = None        # tên FixtureStep; None = ROI đứng yên theo ảnh; UNWIRED = mất dây, chờ nối lại
     links: tuple[ParamLink, ...] = ()    # tham số nào lấy giá trị từ số đo của bước trên
+    code: Script | None = None           # after_run: chạy sau tool, thêm đầu ra mới
 
 
 @dataclass
@@ -92,6 +99,13 @@ class GaugeStep:
 
 
 @dataclass
+class ScriptStep:
+    name: str
+    script: Script | None = None      # None = chưa viết code: báo LỖI khi chạy
+    inputs: tuple[ScriptInput, ...] = ()
+
+
+@dataclass
 class StepResult:
     """Kết quả một bước. `result` luôn là ToolResult (bước Fixture cũng vậy) để bảng kết quả xử lý chung một kiểu.
 
@@ -100,12 +114,12 @@ class StepResult:
     skipped    True = không chạy vì fixture phía trên lỗi
     """
     name: str
-    kind: str                         # "tool" | "fixture" | "gauge"
+    kind: str                         # "tool" | "fixture" | "gauge" | "script"
     result: ToolResult
     roi: ROI | None = None
     transform: Transform2D | None = None
     skipped: bool = False
-    sources: tuple[str, ...] = ()     # tên bước mà Fixture / Gauge này lấy kết quả: để lần ngược về nguyên nhân gốc
+    sources: tuple[str, ...] = ()     # tên bước mà Fixture / Gauge / Script này lấy kết quả: để lần ngược về nguyên nhân gốc
     received: dict[str, Received] = field(default_factory=dict)      # tham số → giá trị nhận qua dây, kể cả khi ngoài giới hạn
 
     @property
@@ -219,7 +233,10 @@ class Pipeline:
     def __init__(self, name: str = "pipeline", steps: list | None = None, outputs: list | None = None):
         self.name = name
         self.calibration: Calibration | None = None      # px → mm, dùng cho Gauge có unit="mm" (buổi 18)
-        self.steps: list[ToolStep | FixtureStep | GaugeStep] = []
+        self.steps: list[ToolStep | FixtureStep | GaugeStep | ScriptStep] = []
+        # Code trong job có được chạy không. Job dựng trong chương trình: có. Job đọc từ file (from_dict): KHÔNG, cho tới khi nơi gọi bật lên,
+        # vì mở một file người khác gửi không được đồng nghĩa với chạy code của họ.
+        self.code_allowed = True
         self.outputs: list[JobOutput] = []
         for s in steps or []:
             self._add(s)
@@ -228,8 +245,11 @@ class Pipeline:
 
     # --- dựng pipeline ---------------------------------------------------------------------------
     def add_tool(self, name: str, tool: Tool, roi: ROI | None = None, fixture: str | None = None,
-                 links: tuple[ParamLink, ...] = ()) -> "Pipeline":
-        return self._add(ToolStep(name, tool, roi, fixture, tuple(links)))
+                 links: tuple[ParamLink, ...] = (), code: Script | None = None) -> "Pipeline":
+        return self._add(ToolStep(name, tool, roi, fixture, tuple(links), code))
+
+    def add_script(self, name: str, script: Script | None, inputs: tuple[ScriptInput, ...] = ()) -> "Pipeline":
+        return self._add(ScriptStep(name, script, tuple(inputs)))
 
     def add_output(self, name: str, source: str, output: str) -> "Pipeline":
         return self._add_output(JobOutput(name, source, output))
@@ -266,6 +286,19 @@ class Pipeline:
                 k.check(step.tool)
                 if k.source != UNWIRED:
                     self._get(k.source)
+            if step.code is not None:
+                _check_entry(step.name, step.code, AFTER_RUN)
+                clash = {t.name for t in step.tool.outputs()} & set(step.code.names)
+                if clash:
+                    raise ValueError(f"{step.name}: đầu ra {min(clash)!r} của code trùng tên số đo gốc của {step.tool.name}, đặt tên khác")
+        elif isinstance(step, ScriptStep):
+            if step.script is not None:
+                _check_entry(step.name, step.script, RUN)
+            if len({k.name for k in step.inputs}) != len(step.inputs):
+                raise ValueError(f"{step.name}: hai đầu vào trùng tên")
+            for k in step.inputs:
+                if k.source != UNWIRED:
+                    self._get(k.source)
         elif isinstance(step, FixtureStep):
             if len(step.sources) not in (1, 2):
                 raise ValueError(f"{step.name}: Fixture cần 1 hoặc 2 nguồn, nhận {len(step.sources)}")
@@ -286,7 +319,7 @@ class Pipeline:
                 if src != UNWIRED and isinstance(self._get(src), GaugeStep):
                     raise ValueError(f"{step.name}: nguồn {src!r} là Gauge, cần bước Tool hoặc Fixture")
         else:
-            raise TypeError(f"Bước phải là ToolStep, FixtureStep hoặc GaugeStep, nhận {type(step).__name__}")
+            raise TypeError(f"Bước phải là ToolStep, FixtureStep, GaugeStep hoặc ScriptStep, nhận {type(step).__name__}")
         self.steps.append(step)
         return self
 
@@ -317,9 +350,16 @@ class Pipeline:
             if isinstance(s, ToolStep):
                 out += [(s.name, ROI_IN.text)] if s.fixture == UNWIRED else []
                 out += [(s.name, s.tool.param(k.param).label) for k in s.links if k.source == UNWIRED]
+            elif isinstance(s, ScriptStep):
+                out += [(s.name, k.name) for k in s.inputs if k.source == UNWIRED]
             else:
                 out += [(s.name, label) for label in _missing_inputs(s)]
         return out + [("[Outputs]", o.name) for o in self.outputs if o.source == UNWIRED]
+
+    def codes(self) -> dict[str, Script]:
+        """Tên bước → code của bước đó."""
+        found = ((s.name, getattr(s, "code", None) or getattr(s, "script", None)) for s in self.steps)
+        return {n: c for n, c in found if c is not None}
 
     def check_wired(self) -> None:
         missing = self.unwired()
@@ -377,6 +417,10 @@ class Pipeline:
         for step in self.steps:
             if isinstance(step, ToolStep):
                 done[step.name] = self._run_tool(step, image, done)
+                if step.code is not None and done[step.name].success:
+                    _run_code(step.code, done[step.name].result, self.code_allowed)
+            elif isinstance(step, ScriptStep):
+                done[step.name] = _run_script(step, done, self.code_allowed)
             elif isinstance(step, FixtureStep):
                 done[step.name] = self._run_fixture(step, done, step.name in training)
             else:
@@ -470,7 +514,11 @@ class Pipeline:
             if isinstance(s, ToolStep):
                 steps.append({"type": "tool", "name": s.name, "tool": s.tool.to_dict(),
                               "roi": s.roi.to_dict() if s.roi else None, "fixture": s.fixture,
-                              **({"links": [k.to_dict() for k in s.links]} if s.links else {})})
+                              **({"links": [k.to_dict() for k in s.links]} if s.links else {}),
+                              **({"code": s.code.text} if s.code else {})})
+            elif isinstance(s, ScriptStep):
+                steps.append({"type": "script", "name": s.name, "code": s.script.text if s.script else None,
+                              "inputs": [k.to_dict() for k in s.inputs]})
             elif isinstance(s, GaugeStep):
                 steps.append({"type": "gauge", "name": s.name, "tool": s.tool.to_dict(),
                               "sources": list(s.sources), "field": s.field})
@@ -486,6 +534,8 @@ class Pipeline:
             d["version"] = 4
         if self.outputs or any(isinstance(s, ToolStep) and s.links for s in self.steps):
             d["version"] = 5
+        if self.codes() or any(isinstance(s, ScriptStep) for s in self.steps):
+            d["version"] = 6
         if self.calibration is not None:
             d["calibration"] = self.calibration.to_dict()
         if self.outputs:
@@ -499,6 +549,7 @@ class Pipeline:
         if d.get("version", 0) > VERSION:
             raise ValueError(f"File version {d['version']} mới hơn phần mềm (đọc được tới {VERSION})")
         p = Pipeline(d.get("name", "pipeline"))
+        p.code_allowed = False
         if d.get("calibration") is not None:
             p.calibration = Calibration.from_dict(d["calibration"])
         for i, s in enumerate(d.get("steps", [])):
@@ -507,7 +558,10 @@ class Pipeline:
                 if kind == "tool":
                     roi = ROI.from_dict(s["roi"]) if s.get("roi") else None
                     p.add_tool(s["name"], Tool.from_dict(s["tool"]), roi, s.get("fixture"),
-                               tuple(ParamLink(**k) for k in s.get("links", ())))
+                               tuple(ParamLink(**k) for k in s.get("links", ())), Script(s["code"], AFTER_RUN) if s.get("code") else None)
+                elif kind == "script":
+                    p.add_script(s["name"], Script(s["code"], RUN) if s.get("code") else None,
+                                 tuple(ScriptInput(**k) for k in s.get("inputs", ())))
                 elif kind == "fixture":
                     tp = Transform2D(**s["train_pose"]) if s.get("train_pose") else None
                     p.add_fixture(s["name"], *s["sources"], train_pose=tp)
@@ -528,7 +582,7 @@ class Pipeline:
         return f"Pipeline({self.name!r}, {len(self.steps)} bước: {', '.join(self.names())})"
 
 
-class _SourceFailed(Exception):
+class _SourceFailed(ValueError):
     """Bước nguồn không có kết quả: bước nhận bị BỎ QUA, nguyên nhân gốc nằm ở bước nguồn."""
 
 
@@ -547,6 +601,63 @@ def _receive(step: ToolStep, done: dict[str, StepResult]) -> dict[str, Received]
         except ValueError as exc:
             raise ValueError(f"{p.label!r} không nhận được số: {k.source} {exc}") from None
         out[k.param] = Received(k.apply(x, p), k.low, k.high, f"{k.formula()}, đo được {fmt(x)}")
+    return out
+
+
+def _check_entry(name: str, script: Script, entry: str) -> None:
+    if not isinstance(script, Script) or script.entry != entry:
+        raise ValueError(f"{name}: chỗ này cần code có hàm {entry}(ctx)")
+
+
+def _run_code(code: Script, result: ToolResult, allowed: bool) -> None:
+    """Chạy after_run rồi thêm đầu ra mới vào `result`. Code hỏng ⇒ bước LỖI; số đo gốc vẫn còn trong `result` để xem."""
+    t0 = time.perf_counter()
+    try:
+        if not allowed:
+            raise ValueError(CODE_OFF)
+        values = run_tool_script(code, result).values
+        result.values.update(values)
+        result.code_units = dict(code.outputs)
+    except ValueError as exc:
+        result.success, result.message = False, str(exc)
+    result.elapsed_ms += (time.perf_counter() - t0) * 1000
+
+
+def _run_script(step: ScriptStep, done: dict[str, StepResult], allowed: bool) -> StepResult:
+    """Như Gauge: nguồn nào không có kết quả ⇒ BỎ QUA, nguồn KHÔNG ĐẠT vẫn dùng được."""
+    t0 = time.perf_counter()
+    r, skipped = ToolResult("Script"), False
+    try:
+        inputs = script_inputs(step, done)
+        if step.script is None:
+            raise ValueError("Chưa có code: bấm đúp bước này để viết")
+        if not allowed:
+            raise ValueError(CODE_OFF)
+        got = run_step_script(step.script, inputs)
+        r.values, r.passed, r.code_units = got.values, got.passed, dict(step.script.outputs)
+        r.message = "code kết luận không đạt" if got.passed is False else ""
+    except _SourceFailed as exc:
+        r.success, r.message, skipped = False, f"Bỏ qua: {exc}", True
+    except ValueError as exc:
+        r.success, r.message = False, str(exc)
+    r.elapsed_ms = (time.perf_counter() - t0) * 1000
+    return StepResult(step.name, "script", r, skipped=skipped, sources=tuple(k.source for k in step.inputs if k.source != UNWIRED))
+
+
+def script_inputs(step: ScriptStep, done: dict[str, StepResult]) -> dict[str, float]:
+    """Số mà mỗi đầu vào của bước Script nhận trên ảnh này. Thiếu số nào thì ném lỗi, không điền thay."""
+    lost = [k.name for k in step.inputs if k.source == UNWIRED]
+    if lost:
+        raise ValueError("Chưa nối " + ", ".join(map(repr, lost)))
+    out = {}
+    for k in step.inputs:
+        src = done[k.source]
+        if not src.success:
+            raise _SourceFailed(f"nguồn {k.source!r} " + ("bị bỏ qua" if src.skipped else f"lỗi: {src.result.message}"))
+        try:
+            out[k.name] = number_at(src.result, k.output)
+        except ValueError as exc:
+            raise ValueError(f"Đầu vào {k.name!r}: {k.source} {exc}") from None
     return out
 
 

@@ -82,6 +82,8 @@ class ToolResult:
     #   PatternMatch: tâm + góc của kết quả tốt nhất · LineFinder: điểm trên đường + góc đường
     #   CircleFinder / Blob: chỉ vị trí (tâm), góc = 0 (vòng tròn / blob không cho góc tin cậy)
     pose: Transform2D | None = None
+    # Đầu ra do code trong job thêm vào `values` (buổi 23): tên → đơn vị. Có tên ở đây = số do code tính, không phải do tool đo.
+    code_units: dict[str, str] = field(default_factory=dict)
 
     def __getitem__(self, key: str) -> Any:
         return self.values[key]

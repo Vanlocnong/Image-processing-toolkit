@@ -16,6 +16,8 @@
 "calibration": {...} (buổi 18, tùy chọn): phép đổi px → mm của camera chạy job này, xem calibration/pixel_to_mm.py.
 
 "links" trong một bước tool (buổi 22, tùy chọn): tham số lấy giá trị từ số đo của bước trên, xem ParamLink ở core/links.py.
+"code" trong một bước tool, và bước {"type": "script", "code": "...", "inputs": [...]} (buổi 23, tùy chọn): xem core/script.py. Đọc file KHÔNG chạy code, và
+Pipeline đọc từ file có code_allowed = False: nơi gọi phải tự bật khi tin file đó.
 "outputs": [...] (buổi 22, tùy chọn): các số báo ra ngoài, theo thứ tự cột của ket_qua.csv.
 
 train_pose được lưu ⇒ mở file là chạy được ngay, không cần ảnh train. ROI trong file là tọa độ ẢNH TRAIN.

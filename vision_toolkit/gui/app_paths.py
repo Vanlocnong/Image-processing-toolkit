@@ -76,6 +76,11 @@ def log_file() -> Path:
     return root / APP_NAME / "viewer.log"
 
 
+def trusted_code_file() -> Path:
+    """Mã băm của những đoạn code người dùng đã cho chạy (buổi 23)."""
+    return log_file().parent / "code_da_cho_phep.json"
+
+
 def resolve_image(ref: str | Path | None) -> Path | None:
     """Đường dẫn ảnh ghi trong file job → đường dẫn thật. Tương đối thì tính từ gốc tài nguyên, KHÔNG từ thư mục
     hiện tại: bấm đúp .exe thì thư mục hiện tại là bất kỳ."""

@@ -21,23 +21,27 @@ Kéo ra ngoài khoảng thì từ chối, không tự cắt dây: mất một d�
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
 from .fixture import Fixture
-from .links import JobOutput, ParamLink, linkable_params, why_not_linkable
-from .pipeline import UNWIRED, FixtureStep, GaugeStep, Pipeline, ToolStep
+from .links import JobOutput, ParamLink, ScriptInput, linkable_params, why_not_linkable
+from .pipeline import UNWIRED, FixtureStep, GaugeStep, Pipeline, ScriptStep, ToolStep
 from .terminals import (BOOL, CALIB_IN, CALIB_NODE, IMAGE_IN, IMAGE_NODE, LINE, NUMBER, OUTPUT_IN, OUTPUTS_NODE, PARAM_IN, POINT, ROI_IN,
-                        TYPE_LABELS, can_connect, job_graph)
+                        SCRIPT_IN, TYPE_LABELS, can_connect, job_graph)
 
-Step = ToolStep | FixtureStep | GaugeStep
+Step = ToolStep | FixtureStep | GaugeStep | ScriptStep
 
 
 # --- hỏi về job ----------------------------------------------------------------------------------
 def step_sources(step: Step) -> list[str]:
     """Tên các bước mà `step` đang lấy kết quả (không kể đầu vào chưa nối)."""
-    refs = [step.fixture, *(k.source for k in step.links)] if isinstance(step, ToolStep) else list(step.sources)
+    if isinstance(step, ToolStep):
+        refs = [step.fixture, *(k.source for k in step.links)]
+    else:
+        refs = [k.source for k in step.inputs] if isinstance(step, ScriptStep) else list(step.sources)
     return [r for r in refs if r not in (None, UNWIRED)]
 
 
@@ -80,20 +84,23 @@ def _commit(pipeline: Pipeline, steps: list[Step], outputs: list[JobOutput] | No
     pipeline.steps, pipeline.outputs = steps, outputs
 
 
-def _retrain_after(steps: list[Step], name: str) -> list[Step]:
+def _retrain_after(steps: list[Step], name: str, moved: bool = True) -> list[Step]:
     """Số đo của bước `name` vừa đổi cách đo (tham số, ROI, dây vào tham số). Fixture nào lấy vị trí từ nó thì pose_train cũ đo bằng cách
     cũ: phải train lại, nếu không ROI phía sau lệch đi một chút mà không báo gì (buổi 22).
 
     Lần theo cả dây số đo: Histogram đổi ⇒ ngưỡng của Blob đổi ⇒ tâm blob đổi ⇒ Fixture bám blob đó cũng phải train lại. Không cần lần qua Fixture:
-    trên ảnh train T luôn là "không dời", nên bước nằm sau Fixture vẫn đo đúng chỗ cũ."""
-    changed, out = {name}, []
+    trên ảnh train T luôn là "không dời", nên bước nằm sau Fixture vẫn đo đúng chỗ cũ.
+
+    moved=False: chỉ các SỐ của bước `name` đổi (sửa code, buổi 23), vị trí nó tìm được giữ nguyên, nên Fixture bám thẳng vào nó không phải train lại."""
+    changed, places, out = {name}, {name} if moved else set(), []
     for s in steps:
         if isinstance(s, FixtureStep):
-            out.append(_forget(s) if changed & set(s.sources) else s)
+            out.append(_forget(s) if places & set(s.sources) else s)
             continue
-        refs = s.sources if isinstance(s, GaugeStep) else [k.source for k in s.links]
+        refs = s.sources if isinstance(s, GaugeStep) else [k.source for k in (s.inputs if isinstance(s, ScriptStep) else s.links)]
         if changed & set(refs):
             changed.add(s.name)
+            places.add(s.name)
         out.append(s)
     return out
 
@@ -112,6 +119,10 @@ def new_fixture(name: str, n_sources: int) -> FixtureStep:
 
 def new_gauge(name: str, tool) -> GaugeStep:
     return GaugeStep(name, tool, (UNWIRED,) * len(tool.source_terminals(None)))
+
+
+def new_script(name: str) -> ScriptStep:
+    return ScriptStep(name)
 
 
 def remove_step(pipeline: Pipeline, name: str) -> list[str]:
@@ -157,6 +168,8 @@ def _swap_refs(step: Step, old: str, new: str) -> Step:
     if isinstance(step, ToolStep):
         return replace(step, fixture=new if step.fixture == old else step.fixture,
                        links=tuple(replace(k, source=new) if k.source == old else k for k in step.links))
+    if isinstance(step, ScriptStep):
+        return replace(step, inputs=tuple(replace(k, source=new) if k.source == old else k for k in step.inputs))
     changed = replace(step, sources=tuple(new if s == old else s for s in step.sources))
     if new == UNWIRED:
         changed = _forget(changed)
@@ -226,6 +239,9 @@ def _wired(pipeline: Pipeline, src: str, src_out: str, dst: str, dst_in: str) ->
         raise ValueError(f"{src} nằm dưới {dst}: lúc {dst} chạy thì {src} chưa có kết quả. Kéo {src} lên trên trước")
     if isinstance(step, ToolStep):
         new = replace(step, fixture=src)
+    elif isinstance(step, ScriptStep):
+        name = dst_in.removeprefix(SCRIPT_IN)
+        new = replace(step, inputs=tuple(ScriptInput(name, src, src_out) if k.name == name else k for k in step.inputs))
     else:
         i = [t.name for t in graph.node(dst).inputs].index(dst_in)
         if src in (s for k, s in enumerate(step.sources) if k != i):
@@ -274,7 +290,7 @@ def connect_error(pipeline: Pipeline, src: str, src_out: str, dst: str, dst_in: 
 
 def disconnect(pipeline: Pipeline, dst: str, dst_in: str) -> None:
     """Bỏ dây. Hai loại dây tùy chọn, người dùng chủ động bỏ thì không phải lỗi: "Dời ROI theo" (ROI đứng yên theo ảnh) và dây vào
-    tham số (tham số trở về giá trị cố định đã đặt trong tool). Bỏ dây vào [Outputs] là bỏ luôn dòng đó."""
+    tham số (tham số trở về giá trị cố định đã đặt trong tool). Bỏ dây vào bước Script là bỏ luôn đầu vào đó. Bỏ dây vào [Outputs] là bỏ luôn dòng đó."""
     if dst == OUTPUTS_NODE:
         remove_output(pipeline, dst_in.removeprefix(OUTPUT_IN))
         return
@@ -285,6 +301,8 @@ def disconnect(pipeline: Pipeline, dst: str, dst_in: str) -> None:
         new = replace(step, links=tuple(k for k in step.links if PARAM_IN + k.param != dst_in))
         if new == step:
             raise ValueError(f"{dst} không có dây vào {dst_in.removeprefix(PARAM_IN)!r}")
+    elif isinstance(step, ScriptStep) and dst_in.startswith(SCRIPT_IN):
+        new = replace(step, inputs=tuple(k for k in step.inputs if SCRIPT_IN + k.name != dst_in))
     elif isinstance(step, (FixtureStep, GaugeStep)) and dst_in.startswith("src"):
         i = int(dst_in[3:])
         new = _forget(replace(step, sources=tuple(UNWIRED if k == i else s for k, s in enumerate(step.sources))))
@@ -311,15 +329,14 @@ def _check_param_source(pipeline: Pipeline, src: str, src_out: str, dst: str, pa
     _number_output(pipeline, src, src_out, (NUMBER,), "Tham số cần một số")
     if dst in (IMAGE_NODE, CALIB_NODE, OUTPUTS_NODE):
         raise ValueError("Chỗ này không có tham số")
-    step, names = pipeline.step(dst), pipeline.names()
+    step = pipeline.step(dst)
     if src == dst:
         raise ValueError("Đầu ra không nối ngược vào chính bước của nó được")
     if isinstance(step, GaugeStep):
         raise ValueError("Danh nghĩa và dung sai lấy từ bản vẽ, không lấy từ số đo: vật sai thì giới hạn cũng sai theo và vẫn ĐẠT")
     if not isinstance(step, ToolStep):
-        raise ValueError("Fixture không có tham số dạng số")
-    if names.index(src) > names.index(dst):
-        raise ValueError(f"{src} nằm dưới {dst}: lúc {dst} chạy thì {src} chưa có kết quả. Kéo {src} lên trên trước")
+        raise ValueError(f"{'Fixture' if isinstance(step, FixtureStep) else dst} không có tham số dạng số")
+    _check_above(pipeline, src, dst)
     why = why_not_linkable(step.tool, param) if param else "" if linkable_params(step.tool) else f"{dst} không có tham số nào nhận được số đo"
     if why:
         raise ValueError(why)
@@ -343,6 +360,84 @@ def link_param(pipeline: Pipeline, dst: str, link: ParamLink) -> None:
     links = tuple(link if k.param == link.param else k for k in step.links)
     links += () if link in links else (link,)
     _commit(pipeline, _retrain_after([replace(s, links=links) if s.name == dst else s for s in pipeline.steps], dst))
+
+
+def _check_above(pipeline: Pipeline, src: str, dst: str) -> None:
+    names = pipeline.names()
+    if names.index(src) > names.index(dst):
+        raise ValueError(f"{src} nằm dưới {dst}: lúc {dst} chạy thì {src} chưa có kết quả. Kéo {src} lên trên trước")
+
+
+# --- code (buổi 23) ------------------------------------------------------------------------------
+def set_code(pipeline: Pipeline, name: str, script) -> None:
+    """Đặt code cho một bước tool hoặc bước Script. None = bỏ code. Đầu ra nào đang có dây mà code mới không còn tạo ra thì từ chối: để dây trỏ vào
+    một số không tồn tại thì ảnh nào cũng LỖI."""
+    step = pipeline.step(name)
+    if isinstance(step, ToolStep):
+        old, new = step.code, replace(step, code=script)
+    elif isinstance(step, ScriptStep):
+        old, new = step.script, replace(step, script=script)
+    else:
+        raise ValueError(f"{name} không có chỗ viết code: thêm một bước Script")
+    gone = set(old.names if old else ()) | ({"passed"} if old and old.judges else set())
+    gone -= set(script.names if script else ()) | ({"passed"} if script and script.judges else set())
+    used = [f"{out} (nối tới {who})" for out, who in _uses(pipeline, name) if out in gone]
+    if used:
+        raise ValueError(f"Code mới không còn đầu ra {', '.join(used)}. Bỏ dây đó trước, hoặc giữ tên cũ")
+    _commit(pipeline, _retrain_after([new if s.name == name else s for s in pipeline.steps], name, moved=False))
+
+
+def _uses(pipeline: Pipeline, name: str) -> list[tuple[str, str]]:
+    """(đầu ra, nơi nhận) của mọi dây số đi ra từ bước `name`."""
+    out = []
+    for s in pipeline.steps:
+        out += [(k.output, s.name) for k in (*getattr(s, "links", ()), *getattr(s, "inputs", ())) if k.source == name]
+        if isinstance(s, GaugeStep) and s.field and s.sources[0] == name:
+            out.append((s.field, s.name))
+    return out + [(o.output, "[Outputs]") for o in pipeline.outputs if o.source == name]
+
+
+def script_input_error(pipeline: Pipeline, src: str, src_out: str, dst: str) -> str:
+    """Vì sao số này không chạy vào bước Script `dst` được. Rỗng = được."""
+    try:
+        _number_output(pipeline, src, src_out, (NUMBER,), "Script nhận số")
+        if src == dst:
+            raise ValueError("Đầu ra không nối ngược vào chính bước của nó được")
+        _check_above(pipeline, src, dst)
+    except ValueError as exc:
+        return str(exc)
+    return ""
+
+
+def add_script_input(pipeline: Pipeline, src: str, src_out: str, dst: str, name: str = "") -> str:
+    """Thêm một đầu vào cho bước Script. Trả về tên dùng trong code."""
+    why = script_input_error(pipeline, src, src_out, dst)
+    if why:
+        raise ValueError(why)
+    step = pipeline.step(dst)
+    if any((k.source, k.output) == (src, src_out) for k in step.inputs):
+        raise ValueError(f"{src} ▸ {src_out} đã nối vào {dst}")
+    text = name.strip() or (src if src_out == "measured" else f"{src}_{src_out}")
+    base = "".join(c if c.isalnum() or c == "_" else "_" for c in text)
+    base = base if base.isidentifier() else f"so_{base}"
+    used, name, i = {k.name for k in step.inputs}, base, 2
+    while name in used:
+        name, i = f"{base}_{i}", i + 1
+    new = replace(step, inputs=(*step.inputs, ScriptInput(name, src, src_out)))
+    _commit(pipeline, _retrain_after([new if s.name == dst else s for s in pipeline.steps], dst))
+    return name
+
+
+def rename_script_input(pipeline: Pipeline, dst: str, old: str, new: str) -> None:
+    """Đổi tên đầu vào, và sửa luôn ctx.inp["tên cũ"] trong code."""
+    step, new = pipeline.step(dst), new.strip()
+    if old not in (k.name for k in step.inputs):
+        raise ValueError(f"{dst} không có đầu vào {old!r}")
+    inputs = tuple(replace(k, name=new) if k.name == old else k for k in step.inputs)
+    script = step.script
+    if script is not None:
+        script = replace(script, text=re.sub(rf"(\.inp\[\s*)([\"']){re.escape(old)}\2", rf"\g<1>\g<2>{new}\g<2>", script.text))
+    _commit(pipeline, [replace(s, inputs=inputs, script=script) if s.name == dst else s for s in pipeline.steps])
 
 
 # --- [Outputs] (buổi 22) -------------------------------------------------------------------------

@@ -274,7 +274,7 @@ class Mapper(Review):
 
     def hint(self):
         label = self.hint_label()
-        assert "Bấm đúp tool: sửa tham số và ROI" in label.text()
+        assert "Bấm đúp tool: sửa tham số" in label.text()
         self.ui.add("goi_y", "Dòng gợi ý dưới cây", "luôn hiện dưới cây tool.", label, [
             Mark(label.rect(), "Dòng gợi ý", "Đổi chữ: bấm đúp tool để sửa tham số và ROI, bấm đúp Gauge để sửa dung sai.", pad=5)])
 
