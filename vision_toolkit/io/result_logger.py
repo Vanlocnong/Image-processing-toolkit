@@ -109,9 +109,9 @@ class _Column:
 
 def _columns(pipeline: Pipeline) -> list[_Column]:
     gauges = {s.name: s for s in pipeline.steps if isinstance(s, GaugeStep)}
-    if not pipeline.outputs:
-        return [_Column(n, n, "measured", g.tool.unit_for(g.field), g) for n, g in gauges.items()]
     graph = job_graph(pipeline)
+    if not pipeline.outputs:
+        return [_Column(n, n, "measured", graph.node(n).output("measured").unit, g) for n, g in gauges.items()]
     return [_Column(o.name, o.source, o.output, graph.node(o.source).output(o.output).unit,
                     gauges.get(o.source) if o.output == "measured" else None) for o in pipeline.outputs]
 
@@ -260,7 +260,7 @@ def _quantities(st) -> list[tuple]:
         return got or [("", None, "", None, None)]
     if st.kind == "gauge":
         return [("measured", v["measured"], v["unit"], v["lower"], v["upper"])]
-    rows = [(k, x, "", None, None) for k, x in v.items()
+    rows = [(k, x, st.result.code_units.get(k, ""), None, None) for k, x in v.items()
             if isinstance(x, (int, float, np.number)) and not isinstance(x, bool) and math.isfinite(x)]
     return got + rows or [("", None, "", None, None)]
 

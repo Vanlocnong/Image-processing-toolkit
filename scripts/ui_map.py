@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QRect, QRectF, Qt
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QWidget
 
@@ -22,7 +22,7 @@ class Mark:
     rect: QRect                 # vùng được khoanh, tọa độ của widget được chụp
     what: str                   # tên trên UI
     does: str                   # làm gì, bấm vào thì sao
-    side: str = "right"         # số nằm ở lề nào
+    side: str = "right"         # số nằm ở lề nào: right, left, top
     pad: int = 0                # nới khung ra ngoài, để khung không đè lên chữ của một dòng chữ sát mép
 
 
@@ -51,7 +51,8 @@ class UiMap:
     def _draw(self, name, widget, marks, crop, tags):
         left = MARGIN if any(m.side == "left" for m in marks) else 8
         right = MARGIN if any(m.side == "right" for m in marks) else 8
-        pm = QPixmap((crop.width() + left + right) * SCALE, (crop.height() + 16) * SCALE)
+        top = 30 if any(m.side == "top" for m in marks) else 8
+        pm = QPixmap((crop.width() + left + right) * SCALE, (crop.height() + top + 8) * SCALE)
         pm.setDevicePixelRatio(SCALE)
         pm.fill(QColor("white"))
         shot = QPixmap(widget.size() * SCALE)
@@ -59,20 +60,24 @@ class UiMap:
         widget.render(shot)
         p = QPainter(pm)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.drawPixmap(QPoint(left, 8), shot, QRect(crop.topLeft() * SCALE, crop.size() * SCALE))
-        p.translate(left - crop.x(), 8 - crop.y())
+        p.drawPixmap(QPoint(left, top), shot, QRect(crop.topLeft() * SCALE, crop.size() * SCALE))
+        p.translate(left - crop.x(), top - crop.y())
         font = QFont(p.font())
         font.setPixelSize(13)
         font.setBold(True)
         p.setFont(font)
         for tag, m in zip(tags, marks):
             r = QRectF(m.rect.intersected(crop)).adjusted(1 - m.pad, 1 - m.pad, m.pad - 1, m.pad - 1)
-            x = crop.right() + 1 + right / 2 if m.side == "right" else crop.x() - left / 2
+            if m.side == "top":
+                start, end = QPointF(r.center().x(), r.top()), QPointF(r.center().x(), crop.y() - top + R + 2)
+            else:
+                x = crop.right() + 1 + right / 2 if m.side == "right" else crop.x() - left / 2
+                start, end = QPointF(r.right() if m.side == "right" else r.left(), r.center().y()), QPointF(x, r.center().y())
             p.setPen(QPen(MARK, 2))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawRoundedRect(r, 4, 4)
-            p.drawLine(QPoint(int(r.right() if m.side == "right" else r.left()), int(r.center().y())), QPoint(int(x), int(r.center().y())))
-            dot = QRectF(x - R, r.center().y() - R, 2 * R, 2 * R)
+            p.drawLine(start, end)
+            dot = QRectF(end.x() - R, end.y() - R, 2 * R, 2 * R)
             p.setBrush(MARK)
             p.drawEllipse(dot)
             p.setPen(QColor("white"))

@@ -168,7 +168,7 @@ class GaugeTool(ResultTool):
             calib = None
         elif calib is None:
             raise ValueError("Đo bằng mm nhưng Pipeline chưa có hiệu chuẩn (menu Hiệu chuẩn)")
-        unit, line = self.unit_for(field), []       # line: đoạn kích thước vẽ trên ảnh
+        unit, line = results[0].code_units.get(field, self.unit_for(field)), []       # line: đoạn kích thước vẽ trên ảnh
         if self.mode == "value":
             x = value_from_result(results[0], field) if calib is None else value_mm(results[0], field, calib)
             anchor = _anchor(results[0])
