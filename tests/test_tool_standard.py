@@ -49,7 +49,9 @@ def test_bad_declaration_fails_at_import_time():
     with pytest.raises(ValueError):
         Param("x", "float", -1.0, minimum=0)          # mặc định nằm ngoài khoảng
     with pytest.raises(ValueError):
-        Param("x", "text", "a")
+        Param("x", "date", "a")
+    with pytest.raises(ValueError):
+        Param("x", "text", 5)
 
 
 # --- Tool chuẩn hóa ------------------------------------------------------------------------------

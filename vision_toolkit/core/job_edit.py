@@ -30,7 +30,7 @@ from .fixture import Fixture
 from .links import JobOutput, ParamLink, ScriptInput, linkable_params, why_not_linkable
 from .pipeline import UNWIRED, FixtureStep, GaugeStep, Pipeline, ScriptStep, ToolStep
 from .terminals import (BOOL, CALIB_IN, CALIB_NODE, IMAGE_IN, IMAGE_NODE, LINE, NUMBER, OUTPUT_IN, OUTPUTS_NODE, PARAM_IN, POINT, ROI_IN,
-                        SCRIPT_IN, TYPE_LABELS, can_connect, job_graph)
+                        SCRIPT_IN, TEXT, TYPE_LABELS, can_connect, job_graph)
 
 Step = ToolStep | FixtureStep | GaugeStep | ScriptStep
 
@@ -442,7 +442,7 @@ def rename_script_input(pipeline: Pipeline, dst: str, old: str, new: str) -> Non
 
 # --- [Outputs] (buổi 22) -------------------------------------------------------------------------
 def _check_output_source(pipeline: Pipeline, src: str, src_out: str) -> None:
-    _number_output(pipeline, src, src_out, (NUMBER, BOOL), "[Outputs] nhận số hoặc đạt / không đạt")
+    _number_output(pipeline, src, src_out, (NUMBER, BOOL, TEXT), "[Outputs] nhận số, chuỗi hoặc đạt / không đạt")
 
 
 def _find_output(pipeline: Pipeline, name: str) -> int:

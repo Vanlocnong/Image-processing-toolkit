@@ -3,11 +3,12 @@
 Các tool khác nhận ẢNH, Gauge nhận KẾT QUẢ (ToolResult) nên chỉ chạy được trong Pipeline (bước GaugeStep).
 VisionPro cũng tách như vậy: CogDistancePointPointTool, CogAngleLineLineTool... nhận hình học của tool khác.
 
-Bốn chế độ đo (`mode`):
+Năm chế độ đo (`mode`):
 
     value       một số có sẵn trong kết quả một bước (`field`): "width" của Caliper, "r" của CircleFinder...
     distance    khoảng cách hai điểm:            d = |p2 − p1|
     point_line  khoảng cách vuông góc điểm–đường: d = |n · (p − q)|,  q ∈ đường, n = pháp tuyến đơn vị
+    text        hai chuỗi có giống nhau không (buổi 24): số đo = số ký tự phải sửa để chuỗi này thành chuỗi kia, 0 = giống hệt
     angle       góc từ đường 1 tới đường 2 (độ), > 0 = cùng chiều kim đồng hồ trên màn hình
 
 So dung sai:   nominal − tol_minus ≤ giá trị đo ≤ nominal + tol_plus
@@ -29,16 +30,17 @@ import math
 import numpy as np
 
 from ..core.params import Param
-from ..core.terminals import LINE, NUMBER, PASSED, POINT, Terminal
+from ..core.terminals import LINE, NUMBER, PASSED, POINT, TEXT, Terminal
 from ..core.tool import Graphic, ResultTool, ToolResult
 
 COLOR_OK = (60, 210, 100)
 COLOR_NG = (255, 70, 70)
+TEXT_UNIT = "ký tự khác"
 EPS = 1e-9                      # 24.1 − 24 = 0.10000000000000142 trong float64: số đúng bằng giới hạn vẫn phải ĐẠT
 
 MM_FIELDS = {"width": "mm", "r": "mm", "area": "mm²"}      # kết quả đổi được sang mm; tên khác thì từ chối
 
-N_SOURCES = {"value": 1, "distance": 2, "point_line": 2, "angle": 2}
+N_SOURCES = {"value": 1, "distance": 2, "point_line": 2, "angle": 2, "text": 2}
 
 
 def value_from_result(result: ToolResult, field: str) -> float:
@@ -55,6 +57,27 @@ def value_from_result(result: ToolResult, field: str) -> float:
     if isinstance(obj, bool) or not isinstance(obj, (int, float, np.number)) or not math.isfinite(obj):
         raise ValueError(f"{field!r} của {result.tool_name} không phải một số hữu hạn")
     return float(obj)
+
+
+def text_from_result(result: ToolResult) -> str:
+    """Chuỗi của CodeReader / Ocr, bỏ khoảng trắng. Không đọc được thì KHÔNG so: hai chuỗi rỗng cũng "giống nhau"."""
+    text = result.values.get("text")
+    if not isinstance(text, str):
+        raise ValueError(f"{result.tool_name} không cho chuỗi (cần CodeReader hoặc Ocr)")
+    text = "".join(text.split())
+    if not text:
+        raise ValueError(f"{result.tool_name} không đọc được chuỗi nào: {result.message}")
+    return text
+
+
+def edit_distance(a: str, b: str) -> int:
+    """Levenshtein: số lần thêm, bớt, thay ký tự ít nhất để a thành b. So từng vị trí thì thiếu một ký tự đầu đã thành sai cả chuỗi."""
+    row = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        diag, row[0] = row[0], i
+        for j, cb in enumerate(b, 1):
+            diag, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, diag + (ca != cb))
+    return row[-1]
 
 
 def point_from_result(result: ToolResult) -> tuple[float, float]:
@@ -97,8 +120,8 @@ class GaugeTool(ResultTool):
     usage (|sai lệch| / dung sai phía đó: 0 = đúng danh nghĩa, 1 = chạm giới hạn; None nếu phía đó không giới hạn)."""
     name = "Gauge"
     PARAMS = (
-        Param("mode", "choice", "value", label="Đo gì", choices=("value", "distance", "point_line", "angle"),
-              tooltip="value: số của một bước · distance: điểm–điểm · point_line: điểm–đường · angle: góc 2 đường"),
+        Param("mode", "choice", "value", label="Đo gì", choices=("value", "distance", "point_line", "angle", "text"),
+              tooltip="value: số của một bước · distance: điểm–điểm · point_line: điểm–đường · angle: góc 2 đường · text: so hai chuỗi, để danh nghĩa 0"),
         Param("nominal", "float", 0.0, label="Danh nghĩa", minimum=-1e6, maximum=1e6, step=0.1, decimals=3),
         Param("tol_minus", "float", 0.1, label="Dung sai −", minimum=-1, maximum=1e6, optional=True, step=0.01,
               decimals=3, none_text="Không giới hạn dưới", tooltip="Giới hạn dưới = danh nghĩa − số này (≥ 0)"),
@@ -111,7 +134,7 @@ class GaugeTool(ResultTool):
 
     @property
     def needs_calibration(self) -> bool:
-        return self.unit == "mm"
+        return self.unit == "mm" and self.mode != "text"
 
     def _configure(self):
         for n in ("tol_minus", "tol_plus"):
@@ -136,7 +159,8 @@ class GaugeTool(ResultTool):
         return {"value": (Terminal("src0", NUMBER, "Giá trị đo"),),
                 "distance": (Terminal("src0", POINT, "Điểm 1"), Terminal("src1", POINT, "Điểm 2")),
                 "point_line": (Terminal("src0", POINT, "Điểm"), Terminal("src1", LINE, "Đường thẳng")),
-                "angle": (Terminal("src0", LINE, "Đường 1"), Terminal("src1", LINE, "Đường 2"))}[self.mode]
+                "angle": (Terminal("src0", LINE, "Đường 1"), Terminal("src1", LINE, "Đường 2")),
+                "text": (Terminal("src0", TEXT, "Chuỗi 1"), Terminal("src1", TEXT, "Chuỗi 2"))}[self.mode]
 
     def outputs(self, field: str | None = None) -> tuple[Terminal, ...]:
         u = self.unit_for(field)
@@ -151,6 +175,8 @@ class GaugeTool(ResultTool):
         """Đơn vị của số đo, biết trước khi chạy (đầu bảng tổng hợp cần cả khi không ảnh nào đo được)."""
         if self.mode == "angle":
             return "°"
+        if self.mode == "text":
+            return TEXT_UNIT
         if self.mode == "value" and not field:        # chưa nối dây thì chưa biết đo cái gì
             return ""
         if self.unit == "mm":
@@ -164,7 +190,7 @@ class GaugeTool(ResultTool):
     # --- đo ---------------------------------------------------------------------------------------
     def _process_results(self, results: list[ToolResult], field: str | None, calib=None) -> ToolResult:
         self.check_sources(len(results), field)
-        if self.unit == "px":
+        if not self.needs_calibration:
             calib = None
         elif calib is None:
             raise ValueError("Đo bằng mm nhưng Pipeline chưa có hiệu chuẩn (menu Hiệu chuẩn)")
@@ -189,6 +215,10 @@ class GaugeTool(ResultTool):
                 x = math.hypot(pm[0] - fm[0], pm[1] - fm[1])
                 foot = tuple(float(v) for v in calib.to_px(fm)[0])
             line = [p, foot]
+        elif self.mode == "text":
+            a, b = (text_from_result(r) for r in results)
+            x = float(edit_distance(a, b))
+            line = [anchor] if (anchor := _anchor(results[1])) else []
         else:
             (q1, a1), (q2, a2) = (line_from_result(r) for r in results)
             shown = line_angle_near(a1, a2, self.nominal)
@@ -204,16 +234,21 @@ class GaugeTool(ResultTool):
         msg = ""
         if not ok:
             over, side, lim = (x - hi, "trên", hi) if hi is not None and x > hi else (lo - x, "dưới", lo)
-            msg = f"vượt giới hạn {side} {lim:.3f} một lượng {_with_unit(over, unit)}"
+            msg = f"{a!r} khác {b!r}" if self.mode == "text" else f"vượt giới hạn {side} {lim:.3f} một lượng {_with_unit(over, unit)}"
         if calib is not None and line and not calib.covers(line):
             msg = f"{msg} · " * bool(msg) + "CHÚ Ý: ngoài vùng tấm mẫu, số mm là ngoại suy"
         color = COLOR_OK if ok else COLOR_NG
         graphics = []
         text = _with_unit(x, unit)
+        if self.mode == "text":
+            text = "hai chuỗi giống nhau" if x == 0 else f"{x:g} {TEXT_UNIT}"
         note = "" if ok else f"KHÔNG ĐẠT · {limits_text(lo, hi)}"
         if self.mode == "value":
             if line and (not ok or calib is not None):     # px + ĐẠT thì không vẽ: tool nguồn đã ghi số đó trên ảnh rồi
                 graphics = [Graphic("cross", line, color, label=text, note=note, ok=ok)]
+        elif self.mode == "text":
+            if line:
+                graphics = [Graphic("cross", line, color, label=text, note="" if ok else f"KHÔNG ĐẠT · {msg}", ok=ok)]
         else:
             at = line[0] if self.mode == "angle" else tuple((c0 + c1) / 2 for c0, c1 in zip(*line))
             graphics = [Graphic("polyline", line, color), Graphic("cross", [at], color, label=text, note=note, ok=ok)]

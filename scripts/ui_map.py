@@ -57,7 +57,7 @@ class UiMap:
         pm.fill(QColor("white"))
         shot = QPixmap(widget.size() * SCALE)
         shot.setDevicePixelRatio(SCALE)
-        widget.render(shot)
+        QWidget.render(widget, shot)          # khung ảnh (QGraphicsView) có hàm render riêng, không chụp thanh cuộn và nhãn
         p = QPainter(pm)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.drawPixmap(QPoint(left, top), shot, QRect(crop.topLeft() * SCALE, crop.size() * SCALE))

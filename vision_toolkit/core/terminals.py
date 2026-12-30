@@ -26,15 +26,16 @@ LINE = "line"                 # đường thẳng: một điểm + góc
 TRANSFORM = "transform"       # phép dời + xoay T của Fixture
 NUMBER = "number"
 BOOL = "bool"                 # đạt / không đạt
+TEXT = "text"                 # chuỗi đọc được từ mã hoặc chữ in (buổi 24)
 CALIB = "calib"               # phép đổi pixel → mm
 
 TYPE_LABELS = {IMAGE: "ảnh", POSE: "tư thế (vị trí + góc)", POINT: "điểm", LINE: "đường thẳng", TRANSFORM: "phép dời T",
-               NUMBER: "số", BOOL: "đạt / không đạt", CALIB: "phép đổi px → mm"}
+               NUMBER: "số", BOOL: "đạt / không đạt", TEXT: "chuỗi", CALIB: "phép đổi px → mm"}
 
 # Đầu vào kiểu này nhận đầu ra những kiểu nào. Tư thế và đường thẳng đều chứa một điểm nên dùng làm điểm được; ngược lại thì không:
 # từ một điểm không suy ra được góc. POSE nhận POINT vì Fixture chỉ bù vị trí vẫn có ích (vật không xoay).
 ACCEPTS = {IMAGE: (IMAGE,), POSE: (POSE, POINT, LINE), POINT: (POINT, POSE, LINE), LINE: (LINE,), TRANSFORM: (TRANSFORM,),
-           NUMBER: (NUMBER,), BOOL: (BOOL,), CALIB: (CALIB,)}
+           NUMBER: (NUMBER,), BOOL: (BOOL,), TEXT: (TEXT,), CALIB: (CALIB,)}
 
 
 def can_connect(out_type: str, in_type: str) -> bool:

@@ -262,6 +262,21 @@ def run(report_path: str | Path, screenshot: str | Path | None = None) -> int:
             return f"dừng vòng lặp vô tận: {exc}"
         raise AssertionError("vòng lặp vô tận không bị dừng")
 
+    def codes_and_text():
+        """Buổi 24: đọc mã, đọc chữ, so hai chuỗi; dạy lại một dòng chữ. Thư viện giải mã phải có trong gói."""
+        fresh = MainWindow()
+        try:
+            assert fresh.load_pipeline_file(app_paths.bundled_jobs_dir() / "buoi24_ma_va_chu.json")
+            for stem, want in (("tot_xoay", DAT), ("loi_in_nham", KHONG_DAT), ("loi_ma_hong", LOI)):
+                assert fresh.open_image(root / "samples" / "ma_va_chu" / f"{stem}.png")
+                res = fresh.pipeline_result
+                assert res.verdict == want, f"{stem} ra {res.verdict}, đúng phải là {want}"
+                _numbers(res.to_dict()["steps"], f"nhan.{stem}", numbers)
+            assert res.outputs["chu_in"] == "VT24A00187", res.outputs
+            return f"đọc được {res.outputs['chu_in']}"
+        finally:
+            fresh.close()
+
     def user_dir_writable():
         d = app_paths.user_jobs_dir()
         d.mkdir(parents=True, exist_ok=True)
@@ -291,6 +306,7 @@ def run(report_path: str | Path, screenshot: str | Path | None = None) -> int:
         check("sửa job trên cây", edit_job)
         check("số đo vào tham số, [Outputs], sửa tool", linked_params)
         check("code trong job", code_in_job)
+        check("đọc mã và chữ in", codes_and_text)
         check("ghi được vào thư mục người dùng", user_dir_writable)
         check("có đủ ảnh mẫu và icon", lambda: _bundled(root))
         check("không mượn file ngoài gói", self_contained)
@@ -313,7 +329,7 @@ def run(report_path: str | Path, screenshot: str | Path | None = None) -> int:
 
 
 def _bundled(root: Path) -> str:
-    n = {d: len(list((root / "samples" / d).glob("*.png"))) for d in ("images", "plate", "public", "sfr", "calib", "calib/vat", "anh_sang")}
+    n = {d: len(list((root / "samples" / d).glob("*.png"))) for d in ("images", "plate", "public", "sfr", "calib", "calib/vat", "anh_sang", "ma_va_chu")}
     assert all(n.values()), f"thiếu ảnh mẫu: {n}"
     assert app_icon_path().is_file(), "thiếu icon"
     return str(n)

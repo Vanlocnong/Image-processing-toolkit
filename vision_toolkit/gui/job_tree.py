@@ -32,8 +32,9 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QHeaderView, QMe
 from ..core.job_edit import connect_error, move_error, move_range, output_error, param_error, script_input_error
 from ..core.links import fmt
 from ..core.pipeline import PipelineResult, ToolStep
-from ..core.terminals import (BOOL, IMAGE, NUMBER, OUTPUT_IN, OUTPUTS_NODE, PARAM_IN, ROI_IN, SCRIPT_IN, TRANSFORM, TYPE_LABELS, Graph, Link, Node, Terminal, job_graph, read_output)
+from ..core.terminals import (BOOL, IMAGE, NUMBER, OUTPUT_IN, OUTPUTS_NODE, PARAM_IN, ROI_IN, SCRIPT_IN, TEXT, TRANSFORM, TYPE_LABELS, Graph, Link, Node, Terminal, job_graph, read_output)
 from ..core.fixture import offset_from_train
+from ..core.text_rule import short
 
 NODE, TERM, IS_INPUT = (Qt.ItemDataRole.UserRole + i for i in range(3))
 STEP_KINDS = ("tool", "fixture", "gauge", "script")       # còn lại: "source" (Ảnh vào, Hiệu chuẩn) và "outputs", không phải bước chạy
@@ -67,6 +68,8 @@ def format_value(value, term: Terminal) -> str:
         return "—"
     if term.type == BOOL:
         return "ĐẠT" if value else "KHÔNG ĐẠT"
+    if term.type == TEXT:
+        return short(value, 28) or "—"
     if term.type == NUMBER:
         if not hasattr(value, "__float__"):
             return str(value)
@@ -569,7 +572,7 @@ class JobTree(QTreeWidget):
         if type_ == NUMBER:
             out = {n.key: param_error(self._pipeline, key, name, n.key) for n in self.graph.nodes if n.kind == "tool"}
             out |= {n.key: script_input_error(self._pipeline, key, name, n.key) for n in self.graph.nodes if n.kind == "script"}
-        if type_ in (NUMBER, BOOL):
+        if type_ in (NUMBER, BOOL, TEXT):
             out[OUTPUTS_NODE] = output_error(self._pipeline, key, name)
         return out
 

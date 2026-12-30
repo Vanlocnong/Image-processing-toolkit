@@ -39,6 +39,7 @@ Sửa tool đã nằm trong job (buổi 22): đưa tool + ROI của bước đó
 mở nhưng luôn lưu theo ảnh train. Trong lúc sửa, job không đổi cho tới khi bấm Áp dụng.
 Code trong job (buổi 23): tab Code cạnh tab Tool (code_panel.py), dùng chung một lần sửa với StepEdit: Áp dụng thì tham số, ROI và code cùng vào job. Bước
 Script chỉ có code. Mở file có code lạ thì hỏi trước khi cho chạy (code_trust.py).
+Đọc mã và đọc chữ (buổi 24): CodeReader dùng bảng như tool khác; Ocr có thêm khung "Bộ chữ" (font_box.py) để dạy ký tự từ ROI.
 Mở file job (buổi 15): menu nào cũng đi qua open_job_file, tự nhận ra file là Tool + ROI hay Pipeline.
 """
 from __future__ import annotations
@@ -77,6 +78,7 @@ from . import app_paths, code_trust, crash_log
 from . import roi_edit as re_
 from .batch_dialog import BatchDialog
 from .calibration_dialog import CalibrationDialog
+from .font_box import FontBox
 from .code_panel import AllowCodeDialog, CodePanel, readable
 from .image_view import LABEL_MODES, ImageView
 from .job_tree import JobTree
@@ -92,12 +94,14 @@ PLATE_DIR = ROOT_DIR / "samples" / "plate"          # ảnh tấm chi tiết cho
 LIGHT_DIR = ROOT_DIR / "samples" / "anh_sang"       # cùng tấm đó, đèn mạnh yếu khác nhau (buổi 22)
 SFR_DIR = ROOT_DIR / "samples" / "sfr"              # chart cạnh nghiêng cho MTF/SFR (buổi 17)
 CALIB_DIR = ROOT_DIR / "samples" / "calib"          # tấm mẫu + chi tiết đo bằng mm (buổi 18)
+LABEL_DIR = ROOT_DIR / "samples" / "ma_va_chu"      # nhãn có mã và số sê-ri in (buổi 24)
 CALIB_FILTER = "Hiệu chuẩn (*.json);;Tất cả (*)"
 TOOL_FILTER = "Tool + ROI (*.json);;Tất cả (*)"
 PIPELINE_FILTER = "Pipeline (*.json);;Tất cả (*)"
 IMAGE_FILTER = "Ảnh (*.png *.bmp *.tif *.tiff *.jpg *.jpeg);;Tất cả (*)"
 GAUGE_MODES = (("value", "Một số đo có sẵn (bề rộng, bán kính…)"), ("distance", "Khoảng cách hai điểm"),
-               ("point_line", "Khoảng cách từ điểm tới đường"), ("angle", "Góc giữa hai đường"))
+               ("point_line", "Khoảng cách từ điểm tới đường"), ("angle", "Góc giữa hai đường"),
+               ("text", "So hai chuỗi (mã và chữ in có giống nhau không)"))
 NEW_JOB = "job_moi"
 ROI_LABELS = {re_.RECT: "Rect (thẳng trục)", re_.ROTATED: "RotatedRect (xoay)", re_.ANNULUS: "Annulus (vành khuyên)"}
 
@@ -121,6 +125,10 @@ class ParamForm(QWidget):
                 w = QCheckBox()
                 w.setChecked(bool(p.default))
                 w.toggled.connect(on_change)
+            elif p.kind == "text":
+                w = QLineEdit(p.default)
+                w.setPlaceholderText("Không kiểm tra")
+                w.textChanged.connect(on_change)
             else:
                 w = QDoubleSpinBox() if p.kind == "float" else QSpinBox()
                 if p.kind == "float":
@@ -146,6 +154,9 @@ class ParamForm(QWidget):
             if p.kind == "bool":
                 out[p.name] = w.isChecked()
                 continue
+            if p.kind == "text":
+                out[p.name] = w.text()
+                continue
             v = w.value()
             out[p.name] = None if p.optional and v == p.minimum else v
         return out
@@ -157,6 +168,8 @@ class ParamForm(QWidget):
             w.setCurrentText(str(value))
         elif p.kind == "bool":
             w.setChecked(bool(value))
+        elif p.kind == "text":
+            w.setText(value)
         else:
             w.setValue(p.minimum if value is None else value)
 
@@ -280,10 +293,11 @@ class StepEdit:
     T           phép dời ảnh train → ảnh đang mở; None = trùng nhau
     why         khác rỗng: trên ảnh đang mở không đặt được ROI, vì sao
     code        nội dung tab Code lúc vừa đưa lên, "" = chưa có code
-    shape, form, template   đúng như lúc vừa đưa lên bảng, để biết người dùng đổi gì"""
+    shape, form, template, font   đúng như lúc vừa đưa lên bảng, để biết người dùng đổi gì"""
     step: ToolStep | ScriptStep
     roi_train: object
     template: object = None
+    font: object = None
     moved: bool = False
     T: Transform2D | None = None
     why: str = ""
@@ -373,6 +387,7 @@ class MainWindow(QMainWindow):
         self.path: Path | None = None
         self.last_result: ToolResult | None = None
         self.template: np.ndarray | None = None          # mẫu đã train (PatternMatch)
+        self.font: tuple = ()                            # bộ chữ đã dạy (Ocr, buổi 24)
         self.template_box: tuple[float, float, float, float] | None = None   # (x0, y0, x1, y1) vùng đã train
         self.hidden_params: dict = {}     # tham số không có ô nhập (seed...) đọc từ file: giữ lại khi chạy/lưu
         self._loading = False             # đang điền form từ file: tạm không tự chạy sau từng ô
@@ -455,6 +470,11 @@ class MainWindow(QMainWindow):
         self.template_info.setWordWrap(True)
         tl.addWidget(self.template_info, 1)
         lay.addWidget(self.train_box)
+
+        self.font_box = FontBox()
+        self.font_box.teach_requested.connect(self.teach_from_roi)
+        self.font_box.changed.connect(self._set_font)
+        lay.addWidget(self.font_box)
 
         self.param_box = QGroupBox("Tham số")
         self.param_layout = QVBoxLayout(self.param_box)
@@ -616,10 +636,10 @@ class MainWindow(QMainWindow):
             for f in sorted(SAMPLES_DIR.glob("*.png")):
                 sm.addAction(f.name, lambda f=f: self.open_image(f))
             for folder, title in ((PLATE_DIR, "Tấm chi tiết (buổi 11)"), (LIGHT_DIR, "Tấm chi tiết, đèn mạnh yếu (buổi 22)"),
-                                  (SFR_DIR, "Chart đo MTF (buổi 17)")):
+                                  (SFR_DIR, "Chart đo MTF (buổi 17)"), (LABEL_DIR, "Nhãn có mã và chữ in (buổi 24)")):
                 if folder.is_dir():
                     pm = sm.addMenu(title)
-                    for f in sorted(folder.glob("*.png")):
+                    for f in [*sorted(folder.glob("*.png")), *sorted(folder.glob("bang_chu/*.png"))]:
                         pm.addAction(f.name, lambda f=f: self.open_image(f))
             if CALIB_DIR.is_dir():
                 pm = sm.addMenu("Tấm mẫu và chi tiết đo mm (buổi 18)")
@@ -697,7 +717,8 @@ class MainWindow(QMainWindow):
         libs = ", ".join(f"{k} {v}" for k, v in lib_versions().items())
         return (f"Vision Toolkit {__version__}, {kind}\nPython {sys.version.split()[0]}, {libs}\n\n"
                 f"Job lưu tại: {app_paths.user_jobs_dir()}\nFile log khi có lỗi: {app_paths.log_file()}\n\n"
-                "Giao diện dùng Qt / PySide6 (giấy phép LGPLv3). Xử lý ảnh dùng OpenCV (Apache 2.0) và NumPy (BSD).")
+                "Giao diện dùng Qt / PySide6 (giấy phép LGPLv3). Xử lý ảnh dùng OpenCV (Apache 2.0) và NumPy (BSD). "
+                "Giải mã mã vạch dùng zxing-cpp (Apache 2.0).")
 
     def show_about(self):
         QMessageBox.about(self, "Giới thiệu", self.about_text())
@@ -903,6 +924,7 @@ class MainWindow(QMainWindow):
         self.param_layout.addWidget(self.form)
         self.tool_desc.setText(spec.description)
         self.train_box.setVisible(spec.trainable)
+        self.font_box.setVisible(spec.teachable)
         # Tool không nhận loại ROI đang chọn (vd. CircleFinder cần vành khuyên): tự đổi sang loại đầu tiên nó nhận.
         if self.roi_editor.current_kind() not in spec.roi_kinds:
             self.roi_editor.set_kind(spec.roi_kinds[0])
@@ -956,7 +978,7 @@ class MainWindow(QMainWindow):
     def _build_tool(self):
         """Dựng Tool từ form (+ tham số ẩn đọc từ file). Tham số sai thì báo lỗi, trả None."""
         try:
-            return self.spec().create({**self.hidden_params, **self.form.values()}, template=self.template)
+            return self.spec().create({**self.hidden_params, **self.form.values()}, template=self.template, font=self.font)
         except (ValueError, TypeError) as exc:     # tham số sai: Tool báo ngay ở __init__
             self._show_error(f"Tham số không hợp lệ: {exc}")
             return None
@@ -1051,6 +1073,34 @@ class MainWindow(QMainWindow):
         self.hidden_params = {k: v for k, v in params.items() if k not in shown}
         if spec.trainable:
             self._set_template(tool.template, None)
+        if spec.teachable:
+            self._set_font(tool.font)
+
+    def _set_font(self, font: tuple):
+        """Thay bộ chữ rồi chạy lại (trừ lúc đang nạp cả tool)."""
+        self.font = font
+        self.font_box.show_font(font)
+        self._maybe_run()
+
+    def teach_from_roi(self, text: str) -> bool:
+        """Dạy dòng chữ trong ROI: tách và gán tên từng ký tự là việc của OcrTool.teach."""
+        if self.image is None or self.view.roi is None:
+            self._show_error("Cần mở ảnh và vẽ ROI ôm một dòng chữ trước khi dạy")
+            return False
+        tool = self._build_tool()
+        if tool is None:
+            return False
+        try:
+            font = tool.teach(self.image, self.view.roi.to_roi(), text)
+        except (ValueError, TypeError) as exc:
+            result = tool.run(self.image, self.view.roi.to_roi())      # giữ các khung ký tự trên ảnh: đó là thứ cần nhìn để sửa
+            self.show_result(result)
+            self.font_box.show_problem(str(exc))
+            return False
+        added = len(font) - len(self.font)
+        self._set_font(font)
+        self.statusBar().showMessage(f"Đã dạy thêm {added} mẫu" if added else "Các mẫu này đã có sẵn, bộ chữ không đổi")
+        return True
 
     def _image_name(self) -> str:
         return self.path.name if self.path else "ảnh trong bộ nhớ"
@@ -1866,6 +1916,7 @@ class MainWindow(QMainWindow):
         try:
             self._show_tool(step.tool)
             e.template = self.template if self.spec().trainable else None
+            e.font = self.font if self.spec().teachable else None
             self._place_edit()
             e.form = self.form.values()
         finally:
@@ -1972,7 +2023,8 @@ class MainWindow(QMainWindow):
     def _tool_dirty(self) -> bool:
         e = self.editing
         return not e.is_script and (e.moved or self.view.roi != e.shape or self.form.values() != e.form
-                                  or (e.template is not None and self.template is not e.template))
+                                  or (e.template is not None and self.template is not e.template)
+                                  or (e.font is not None and self.font is not e.font))
 
     def _edit_in_the_way(self) -> bool:
         """Có bước đang sửa dở thì không đụng vào job theo đường khác, nếu không phần sửa dở mất mà không ai hay. Chưa đổi gì thì tự đóng."""
@@ -2033,7 +2085,7 @@ class MainWindow(QMainWindow):
         # chỉ lấy ô người dùng đổi: ô số làm tròn theo số lẻ hiển thị, lấy hết thì tham số không ai đụng tới cũng bị làm tròn
         changed = {k: v for k, v in self.form.values().items() if v != e.form[k] and k not in wired}
         try:
-            return self.spec().create({**e.step.tool.get_params(), **changed}, template=self.template)
+            return self.spec().create({**e.step.tool.get_params(), **changed}, template=self.template, font=self.font)
         except (ValueError, TypeError) as exc:
             QMessageBox.warning(self, "Tham số không hợp lệ", str(exc))
             return None

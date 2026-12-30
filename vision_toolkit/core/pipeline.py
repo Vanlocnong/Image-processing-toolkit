@@ -146,7 +146,7 @@ class StepResult:
 class PipelineResult:
     steps: dict[str, StepResult]
     elapsed_ms: float = 0.0
-    outputs: dict[str, float | bool | None] = field(default_factory=dict)     # mục [Outputs]; None = ảnh này không có số đó
+    outputs: dict[str, float | bool | str | None] = field(default_factory=dict)     # mục [Outputs]; None = ảnh này không có số đó
 
     def __getitem__(self, name: str) -> ToolResult:
         return self.steps[name].result
@@ -661,9 +661,12 @@ def script_inputs(step: ScriptStep, done: dict[str, StepResult]) -> dict[str, fl
     return out
 
 
-def _output_value(step: StepResult | None, out: JobOutput) -> float | bool | None:
+def _output_value(step: StepResult | None, out: JobOutput) -> float | bool | str | None:
     if step is None or not step.success:
         return None
+    text = step.result.values.get(out.output)
+    if isinstance(text, str):                 # chuỗi từ CodeReader / Ocr (buổi 24). Rỗng = không đọc được, như mọi số đo thiếu
+        return text or None
     if out.output == "passed":
         ok = read_output(step, Terminal("passed", BOOL))
         return None if ok is None else bool(ok)
