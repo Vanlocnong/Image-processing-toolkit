@@ -5,3 +5,5 @@ from .blob import BlobTool
 from .pattern_match import PatternMatchTool
 from .gauge import GaugeTool
 from .mtf_sfr import MtfSfrTool
+from .code_reader import CodeReaderTool
+from .ocr import OcrTool

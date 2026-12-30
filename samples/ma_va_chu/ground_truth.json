@@ -1,0 +1,101 @@
+{
+  "train": {
+    "pose": [
+      320.0,
+      240.0,
+      0.0
+    ],
+    "code": "VT24A00187",
+    "printed": "VT24A00187",
+    "verdict": "ĐẠT",
+    "description": "nhãn tốt, ảnh train"
+  },
+  "tot_xoay": {
+    "pose": [
+      301.4,
+      251.2,
+      -14.0
+    ],
+    "code": "VT24A00187",
+    "printed": "VT24A00187",
+    "verdict": "ĐẠT",
+    "description": "nhãn dán lệch 14°"
+  },
+  "tot_nguoc": {
+    "pose": [
+      330.7,
+      233.9,
+      171.0
+    ],
+    "code": "VT24B30562",
+    "printed": "VT24B30562",
+    "verdict": "ĐẠT",
+    "description": "nhãn dán ngược, số sê-ri khác"
+  },
+  "tot_sang_lech": {
+    "pose": [
+      311.3,
+      243.1,
+      5.0
+    ],
+    "code": "VT25C41903",
+    "printed": "VT25C41903",
+    "verdict": "ĐẠT",
+    "description": "đèn lệch: bên phải sáng gấp 2.6 lần bên trái"
+  },
+  "tot_xuoc_nhe": {
+    "pose": [
+      322.2,
+      238.8,
+      2.0
+    ],
+    "code": "VT24A00187",
+    "printed": "VT24A00187",
+    "verdict": "ĐẠT",
+    "description": "mã 2D xước nhẹ: vẫn đọc được nhờ sửa lỗi, phần sửa lỗi còn dư tụt xuống"
+  },
+  "loi_in_nham": {
+    "pose": [
+      327.9,
+      236.4,
+      3.0
+    ],
+    "code": "VT24A00187",
+    "printed": "VT24A00178",
+    "verdict": "KHÔNG ĐẠT",
+    "description": "chữ in ...178, mã ghi ...187"
+  },
+  "loi_mat_chu": {
+    "pose": [
+      316.1,
+      247.7,
+      -4.0
+    ],
+    "code": "VT24A00187",
+    "printed": "VT24A0018",
+    "verdict": "KHÔNG ĐẠT",
+    "description": "mất ký tự cuối"
+  },
+  "loi_chu_nhoe": {
+    "pose": [
+      324.6,
+      241.3,
+      1.5
+    ],
+    "code": "VT24A00187",
+    "printed": "VT24A00187",
+    "verdict": "KHÔNG ĐẠT",
+    "description": "ký tự thứ 7 bị nhòe: phải ghi ?, không được đoán"
+  },
+  "loi_ma_hong": {
+    "pose": [
+      318.5,
+      235.2,
+      -2.0
+    ],
+    "code": "VT24A00187",
+    "printed": "VT24A00187",
+    "verdict": "LỖI",
+    "description": "mã 2D xước nặng, không đọc được nên không có gì để so"
+  }
+}

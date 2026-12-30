@@ -26,6 +26,7 @@ from pathlib import Path
 DEPENDENCIES = [
     ("numpy", "numpy", True),
     ("cv2", "opencv-python-headless", True),
+    ("zxingcpp", "zxing-cpp", True),
     ("PySide6", "PySide6-Essentials", False),
     ("matplotlib", "matplotlib", False),
     ("pytest", "pytest", False),

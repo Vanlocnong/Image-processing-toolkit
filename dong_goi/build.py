@@ -22,7 +22,7 @@ DIST = ROOT / "dist"
 APP = DIST / "VisionViewer"
 EXE = APP / ("VisionViewer.exe" if sys.platform == "win32" else "VisionViewer")
 REPORTS = ROOT / "output" / "dong_goi"
-LICENSED = ("opencv-python-headless", "numpy", "pyinstaller")
+LICENSED = ("opencv-python-headless", "numpy", "zxing-cpp", "pyinstaller")
 
 
 def step(msg: str):

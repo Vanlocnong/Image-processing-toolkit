@@ -11,13 +11,16 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 
 from ..core.params import Param
+from ..core.text_rule import short
 from ..core.tool import Tool, ToolResult
 from ..tools.caliper import DARK_TO_LIGHT, CaliperTool
 from ..tools.blob import BlobTool
 from ..tools.circle_line_fit import CircleFinderTool, LineFinderTool
-from ..tools.gauge import GaugeTool, value_mm
+from ..tools.code_reader import CodeReaderTool
+from ..tools.gauge import TEXT_UNIT, GaugeTool, value_mm
 from ..tools.histogram import HistogramTool
 from ..tools.mtf_sfr import MtfSfrTool
+from ..tools.ocr import OcrTool
 from ..tools.pattern_match import PatternMatchTool
 
 
@@ -31,6 +34,7 @@ class ToolSpec:
     summary: Callable[[ToolResult], str] = lambda r: ""
     description: str = ""
     scan_axis: str | None = None      # mũi tên chiều quét cố định ("x" = trục u); None = theo tham số direction/scan
+    teachable: bool = False           # Tool đọc chữ bằng bộ chữ đã dạy (Ocr, buổi 24): viewer hiện khung "Bộ chữ"
     trainable: bool = False           # Tool cần "dạy" mẫu trước khi chạy (PatternMatch): viewer hiện nút Train
     overrides: dict[str, Any] = field(default_factory=dict)   # mặc định riêng của viewer
 
@@ -47,8 +51,10 @@ class ToolSpec:
     def defaults(self) -> dict:
         return {p.name: p.default for p in self.params}
 
-    def create(self, params: dict, template=None) -> Tool:
-        """Dựng Tool từ giá trị form. Tool trainable nhận thêm mẫu đã train (ảnh xám 2D)."""
+    def create(self, params: dict, template=None, font=()) -> Tool:
+        """Dựng Tool từ giá trị form. Tool trainable nhận thêm mẫu đã train (ảnh xám 2D), tool teachable nhận bộ chữ."""
+        if self.teachable:
+            return self.tool_cls(font=font, **params)
         if self.trainable:
             return self.tool_cls(template=template, **params)
         return self.tool_cls(**params)
@@ -257,8 +263,59 @@ MTF_SFR = ToolSpec(
                 "không để góc của ô vuông lọt vào. Đồ thị dưới: đường SFR.",
 )
 
+# --- CodeReader, Ocr (buổi 24) ---
+
+def _code_table(r: ToolResult):
+    cols = ["#", "loại mã", "nội dung", "khớp mẫu", "px/ô", "tương phản", "sửa lỗi dư"]
+    return cols, [[c["id"], c["format"], c["text"], "có" if c["match"] else "KHÔNG", _f(c["module_px"], ".2f"), f"{c['contrast']:.0f}",
+                   "—" if c["uec"] is None else f"{c['uec'] * 100:.0f} %"] for c in r.values.get("codes", [])]
+
+
+def _code_summary(r: ToolResult) -> str:
+    v = r.values
+    if not v.get("codes") or not v["count"]:
+        return ""                             # lý do nằm ở r.message
+    s = f"{short(v['text'])}   ·   {_f(v['module_px'], '.1f')} px/ô   ·   tương phản {v['contrast']:.0f}"
+    if v["uec"] is not None:
+        s += f"   ·   còn dư {v['uec'] * 100:.0f} % khả năng sửa lỗi"
+    return s + (f"   ·   đọc được nhờ {v['how']}" if v["how"] != "thẳng" else "")
+
+
+CODE_READER = ToolSpec(
+    tool_cls=CodeReaderTool,
+    roi_kinds=("rect", "rotated"),
+    table=_code_table,
+    summary=_code_summary,
+    description="Đọc mã vạch 1D, QR, Data Matrix, PDF417, Aztec rồi so nội dung với mẫu chuỗi. ROI ôm cả viền trắng quanh mã; "
+                "xóa ROI để tìm trên cả ảnh.",
+)
+
+
+def _ocr_table(r: ToolResult):
+    cols = ["#", "đọc", "điểm", "dễ nhầm với", "cách biệt", "cao × rộng", "ghi chú"]
+    return cols, [[c["id"] + 1, c["char"], f"{c['score']:.3f}", c["second"] or "—", f"{c['margin']:.2f}", f"{c['height']} × {c['width']}", c["why"]]
+                  for c in r.values.get("chars", [])]
+
+
+def _ocr_summary(r: ToolResult) -> str:
+    v = r.values
+    if v.get("worst_score") is None or v["n_unread"]:
+        return ""                             # lý do nằm ở r.message
+    return f"{v['text']}   ·   {v['count']} ký tự   ·   điểm thấp nhất {v['worst_score']:.2f}   ·   cách biệt thấp nhất {v['worst_margin']:.2f}"
+
+
+OCR = ToolSpec(
+    tool_cls=OcrTool,
+    roi_kinds=("rect", "rotated"),
+    table=_ocr_table,
+    summary=_ocr_summary,
+    teachable=True,
+    description="Đọc một dòng chữ in bằng bộ chữ bạn dạy. 1) Vẽ ROI ôm một dòng, Run để xem mỗi chữ có đúng một khung không. "
+                "2) Gõ đúng dòng chữ đó, bấm \"Dạy từ ROI\". 3) Đặt mẫu chuỗi.",
+)
+
 TOOLS: dict[str, ToolSpec] = {s.name: s for s in (CALIPER, LINE_FINDER, CIRCLE_FINDER, BLOB, HISTOGRAM,
-                                                  PATTERN_MATCH, MTF_SFR)}
+                                                  PATTERN_MATCH, MTF_SFR, CODE_READER, OCR)}
 
 
 # --- Gauge (buổi 12): chỉ chạy trong Pipeline (đo từ kết quả bước khác) nên KHÔNG nằm trong ô chọn Tool ---
@@ -284,6 +341,8 @@ def _gauge_summary(r: ToolResult) -> str:
     v = r.values
     if "measured" not in v:
         return ""
+    if v["unit"] == TEXT_UNIT:
+        return "hai chuỗi giống nhau" if v["measured"] == 0 else f"{v['measured']:g} {TEXT_UNIT}"
     u = v["unit"] if v["unit"] in ("", "°") else " " + v["unit"]
     lo = "−∞" if v["lower"] is None else f"{v['lower']:.3f}"
     hi = "+∞" if v["upper"] is None else f"{v['upper']:.3f}"

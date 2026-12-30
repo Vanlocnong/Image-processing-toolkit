@@ -12,6 +12,6 @@ Job bạn lưu    : Documents\VisionToolkit\jobs
 File log lỗi   : %LOCALAPPDATA%\VisionToolkit\viewer.log
 Gỡ bỏ          : xóa thư mục này (và hai chỗ trên nếu muốn).
 
-Phần mềm dùng Qt / PySide6 (LGPLv3), OpenCV (Apache 2.0), NumPy (BSD), Python (PSF).
+Phần mềm dùng Qt / PySide6 (LGPLv3), OpenCV (Apache 2.0), NumPy (BSD), zxing-cpp (Apache 2.0), Python (PSF).
 Giấy phép đầy đủ ở thư mục licenses. Các DLL của Qt nằm riêng trong _internal\PySide6 nên có thể thay
 bằng bản Qt khác, theo yêu cầu của LGPL.

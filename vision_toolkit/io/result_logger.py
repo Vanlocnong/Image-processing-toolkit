@@ -173,7 +173,7 @@ class ResultLogger:
                 stats.missing += 1
                 continue
             ok = x if isinstance(x, bool) else steps[c.step].result.passed if c.gauge is not None else None
-            if not isinstance(x, bool):
+            if not isinstance(x, (bool, str)):
                 stats.add(x)
             if ok is not None:
                 stats.passed += bool(ok)
@@ -262,5 +262,7 @@ def _quantities(st) -> list[tuple]:
         return [("measured", v["measured"], v["unit"], v["lower"], v["upper"])]
     rows = [(k, x, st.result.code_units.get(k, ""), None, None) for k, x in v.items()
             if isinstance(x, (int, float, np.number)) and not isinstance(x, bool) and math.isfinite(x)]
+    if isinstance(v.get("text"), str):                       # CodeReader, Ocr (buổi 24)
+        rows.insert(0, ("text", v["text"], "", None, None))
     return got + rows or [("", None, "", None, None)]
 

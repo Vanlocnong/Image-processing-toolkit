@@ -526,3 +526,129 @@ def part_pipeline(train_image: np.ndarray, G: np.ndarray, calib):
         p.add_gauge(name, GaugeTool(mode=mode, nominal=nominal, tol_minus=tol, tol_plus=tol, unit="mm"), *sources, field=field)
     p.train(train_image)
     return p
+
+
+# --- nhãn có mã và chữ in (buổi 24) --------------------------------------------------------------
+LABEL = {"size": (400, 230), "mark": (-165, -80), "dm": (-140, 35, 4.0), "bar": (50, 60, 1.7, 46), "text": (50, -25, 26), "title": (45, -80, 15)}
+LABEL_SERIAL, LABEL_PATTERN = "VT24A00187", "VT##@#####"          # số tự đặt
+FONT_LINES = ("0123456789", "ABCDEFGHIJKLM", "NOPQRSTUVWXYZ")
+_K = 6                                                            # vẽ nhãn phóng to 6 lần rồi thu lại: mép chữ và ô mã có phần lẻ pixel như ảnh thật
+
+
+def code_modules(text: str, kind: str) -> np.ndarray:
+    """Ma trận ô của một mã, 1 = ô tối, chưa có viền trắng. Dùng bộ TẠO mã của zxing-cpp."""
+    import zxingcpp
+    img = np.array(zxingcpp.create_barcode(text, getattr(zxingcpp.BarcodeFormat, kind)).to_image(scale=1, add_quiet_zones=False))
+    return (img < 128).astype(np.uint8)
+
+
+def _put_text(ink: np.ndarray, text: str, cx: float, cy: float, height: float, gap: float = 0.32, skip=()):
+    """Từng ký tự một, cách đều nhau: khoảng hở gap × chiều cao. skip: vị trí ký tự không in (đầu phun tắc)."""
+    face, h = cv2.FONT_HERSHEY_DUPLEX, height * _K
+    unit = cv2.getTextSize("0", face, 1.0, 1)[0][1]
+    s, th = h / unit, max(int(round(h * 0.13)), 1)
+    widths = [cv2.getTextSize(c, face, s, th)[0][0] for c in text]
+    x = cx * _K - (sum(widths) + gap * h * (len(text) - 1)) / 2
+    for i, (c, w) in enumerate(zip(text, widths)):
+        if i not in skip:
+            cv2.putText(ink, c, (int(round(x)), int(round(cy * _K + h / 2))), face, s, 255, th, cv2.LINE_AA)
+        x += w + gap * h
+
+
+def _put_modules(ink: np.ndarray, m: np.ndarray, cx: float, cy: float, px: float, px_y: float | None = None):
+    big = cv2.resize(m * 255, None, fx=px * _K, fy=(px_y or px) * _K, interpolation=cv2.INTER_NEAREST)
+    y, x = int(cy * _K - big.shape[0] / 2), int(cx * _K - big.shape[1] / 2)
+    ink[y:y + big.shape[0], x:x + big.shape[1]] = big
+
+
+def _place(ink: np.ndarray, paper: np.ndarray, pose, size, blur, noise, seed, grad, dark, light, back) -> np.ndarray:
+    """Đặt tờ nhãn (đã vẽ to _K lần) lên ảnh theo tư thế (x, y, góc)."""
+    H, W = size[1], size[0]
+    ss, a = 3, np.radians(pose[2])
+    c, s = np.cos(a), np.sin(a)
+    X, Y = np.meshgrid((np.arange(W * ss) + 0.5) / ss - 0.5 - pose[0], (np.arange(H * ss) + 0.5) / ss - 0.5 - pose[1])
+    u, v = ((X * c + Y * s) + paper.shape[1] / _K / 2) * _K, ((-X * s + Y * c) + paper.shape[0] / _K / 2) * _K
+    gray = back + (light - back) * (paper / 255.0) - (light - dark) * (ink / 255.0)
+    img = cv2.remap(gray.astype(np.float32), u.astype(np.float32), v.astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=back)
+    img = img.reshape(H, ss, W, ss).mean((1, 3))
+    img = cv2.GaussianBlur(img, (0, 0), blur) * (1 + grad * np.linspace(-0.5, 0.5, W))[None]
+    return to_uint8(img, noise, seed)
+
+
+def make_label(pose=(320.0, 240.0, 0.0), code=LABEL_SERIAL, printed=None, skip=(), scratch=0, smudge=None, blur=0.7, noise=2.0, seed=0, grad=0.0,
+               dark=45.0, light=205.0, back=110.0) -> np.ndarray:
+    """Nhãn dán: dấu định vị, Data Matrix, Code 128, dòng số sê-ri in. printed khác code = máy in in nhầm.
+    scratch: bề rộng (px) vết xước qua Data Matrix. smudge: số thứ tự ký tự bị nhòe."""
+    w, h = LABEL["size"]
+    paper, ink = np.full((h * _K, w * _K), 255, np.uint8), np.zeros((h * _K, w * _K), np.uint8)
+    at = lambda p: (p[0] + w / 2, p[1] + h / 2)          # noqa: E731
+    mx, my = (int(v * _K) for v in at(LABEL["mark"]))
+    r = 14 * _K                                            # dấu định vị: tam giác vuông có lỗ, không trùng với chính nó ở góc xoay nào
+    cv2.fillPoly(ink, [np.array([(mx - r, my - r), (mx + r, my - r), (mx - r, my + r)])], 255, cv2.LINE_AA)
+    cv2.circle(ink, (mx - r // 3, my - r // 3), r // 4, 0, -1, cv2.LINE_AA)
+    cx, cy = at(LABEL["dm"])
+    _put_modules(ink, code_modules(code, "DataMatrix"), cx, cy, LABEL["dm"][2])
+    if scratch:
+        cv2.line(ink, (int((cx - 30) * _K), int((cy - 14) * _K)), (int((cx + 30) * _K), int((cy + 12) * _K)), 0, scratch * _K)
+    bx, by = at(LABEL["bar"])
+    bars = code_modules(code, "Code128")[:1]
+    _put_modules(ink, bars, bx, by, LABEL["bar"][2], LABEL["bar"][3])
+    tx, ty = at(LABEL["text"])
+    _put_text(ink, printed or code, tx, ty, LABEL["text"][2], skip=skip)
+    if smudge is not None:
+        x = tx + (smudge - (len(code) - 1) / 2) * 27
+        cv2.ellipse(ink, (int(x * _K), int(ty * _K)), (13 * _K, 9 * _K), 20, 0, 360, 255, -1, cv2.LINE_AA)
+    lx, ly = at(LABEL["title"])
+    _put_text(ink, "VISION TOOLKIT DEMO", lx, ly, LABEL["title"][2], gap=0.1)
+    return _place(ink, paper, pose, (640, 480), blur, noise, seed, grad, dark, light, back)
+
+
+SHEET_SHIFTS = ((0.0, 0.0), (0.35, 0.6), (0.7, 0.25))
+
+
+def make_font_sheet(k=0) -> np.ndarray:
+    """Bảng chữ để dạy: ba dòng, cùng cỡ và cùng nét với số sê-ri trên nhãn. k = 0, 1, 2: ba lần chụp, lệch nhau một phần lẻ của pixel."""
+    dx, dy = SHEET_SHIFTS[k]
+    paper, ink = np.full((400 * _K, 600 * _K), 255, np.uint8), np.zeros((400 * _K, 600 * _K), np.uint8)
+    for i, line in enumerate(FONT_LINES):
+        _put_text(ink, line, 300, 100 + 100 * i, LABEL["text"][2])
+    return _place(ink, paper, (320.0 + dx, 240.0 + dy, 0.0), (640, 480), 0.7, 2.0, 5 + k, 0.0, 45.0, 205.0, 110.0)
+
+
+def font_rois() -> list:
+    from vision_toolkit.core.roi import RectROI
+    return [RectROI(50, 113 + 100 * i, 540, 54) for i in range(3)]
+
+
+def taught_font(sheets) -> tuple:
+    """Dạy cả bảng chữ từ mỗi ảnh. Nhiều ảnh lệch nhau một phần pixel thì phân biệt 8/B, O/D chắc hơn hẳn một ảnh."""
+    from vision_toolkit.tools.ocr import OcrTool
+    font = ()
+    for sheet in sheets:
+        for roi, line in zip(font_rois(), FONT_LINES):
+            font = OcrTool(font).teach(sheet, roi, line)
+    return font
+
+
+def label_pipeline(train_image: np.ndarray, font: tuple):
+    """Tìm dấu định vị → Fixture → đọc Data Matrix, Code 128, chữ in → chữ in và mã phải giống nhau."""
+    from vision_toolkit.core.pipeline import Pipeline
+    from vision_toolkit.core.roi import RectROI, RotatedRectROI
+    from vision_toolkit.tools import CodeReaderTool, GaugeTool, OcrTool, PatternMatchTool
+    from vision_toolkit.tools.pattern_match import train_template
+    at = lambda k: (320.0 + LABEL[k][0], 240.0 + LABEL[k][1])          # noqa: E731
+    mx, my = at("mark")
+    p = Pipeline("nhan_ma_va_chu")
+    p.add_tool("dau", PatternMatchTool(train_template(train_image, RectROI(int(mx) - 19, int(my) - 19, 39, 39)), angle_min=-180, angle_max=180))
+    p.add_fixture("fx", "dau")
+    p.add_tool("ma_2d", CodeReaderTool(formats="DataMatrix", pattern=LABEL_PATTERN), RotatedRectROI(*at("dm"), 96, 110), fixture="fx")
+    p.add_tool("ma_1d", CodeReaderTool(formats="Code128", pattern=LABEL_PATTERN), RotatedRectROI(*at("bar"), 286, 64), fixture="fx")
+    p.add_tool("chu_in", OcrTool(font, pattern=LABEL_PATTERN), RotatedRectROI(*at("text"), 294, 52), fixture="fx")
+    text = lambda: GaugeTool(mode="text")          # noqa: E731
+    p.add_gauge("ma_1d_dung", text(), "ma_2d", "ma_1d")
+    p.add_gauge("chu_dung", text(), "ma_2d", "chu_in")
+    for name, step, out in (("so_seri", "ma_2d", "text"), ("chu_in", "chu_in", "text"), ("chu_dung", "chu_dung", "passed"),
+                            ("sua_loi_du", "ma_2d", "uec"), ("diem_chu", "chu_in", "worst_score")):
+        p.add_output(name, step, out)
+    p.train(train_image)
+    return p

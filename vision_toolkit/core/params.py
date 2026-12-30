@@ -19,14 +19,15 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
-KINDS = ("choice", "float", "int", "bool")
+KINDS = ("choice", "float", "int", "bool", "text")
+MAX_TEXT = 500
 
 
 @dataclass(frozen=True)
 class Param:
     """Một tham số.
 
-    kind       "choice" (chọn trong `choices`), "float", "int", "bool"
+    kind       "choice" (chọn trong `choices`), "float", "int", "bool", "text" (buổi 24; rỗng = không dùng)
     default    giá trị mặc định (None được nếu optional)
     minimum, maximum   khoảng hợp lệ của số (cả hai đầu được phép)
     optional   cho phép None = "không dùng / tự động". Khi đó GUI hiện chữ `none_text` ở giá trị `minimum`,
@@ -85,6 +86,11 @@ class Param:
                 if value == c or str(value) == str(c):
                     return c
             raise ValueError(f"{n} phải là một trong {self.choices}, nhận được {value!r}")
+
+        if self.kind == "text":
+            if not isinstance(value, str) or len(value) > MAX_TEXT:
+                raise ValueError(f"{n} phải là một chuỗi không quá {MAX_TEXT} ký tự")
+            return value
 
         # số
         if isinstance(value, bool):                   # bool là lớp con của int trong Python: chặn True → 1

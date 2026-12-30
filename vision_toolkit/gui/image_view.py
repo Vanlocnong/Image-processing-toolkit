@@ -361,7 +361,7 @@ class ImageView(QGraphicsView):
     def _draw_note(self, painter, text, y, color, fonts, metrics):
         r = self._note_rect(text, y, metrics)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(20, 22, 26, 225))
+        painter.setBrush(QColor(20, 22, 26, 250))
         painter.drawRoundedRect(r, 3, 3)
         painter.setFont(fonts["note"])
         painter.setPen(color)
@@ -376,7 +376,7 @@ class ImageView(QGraphicsView):
         focus = bool(g.step) and g.step == self.focus_step
         painter.setPen(QPen(QColor(255, 255, 255), 1.5) if focus else
                        QPen(COLOR_LABEL_NG, 1.2) if g.ok is False else Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(20, 22, 26, 225))
+        painter.setBrush(QColor(20, 22, 26, 250))
         painter.drawRoundedRect(r, 3, 3)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(self._label_color(g))

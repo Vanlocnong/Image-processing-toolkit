@@ -4,3 +4,4 @@ pyinstaller-hooks-contrib==2026.11
 numpy==2.5.5
 opencv-python-headless==5.1.0.95
 PySide6-Essentials==6.12.1
+zxing-cpp==3.2.3
