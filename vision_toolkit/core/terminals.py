@@ -68,7 +68,7 @@ class Terminal:
 class Node:
     key: str                          # tên bước, hoặc IMAGE_NODE / CALIB_NODE
     title: str
-    kind: str                         # "source" | "tool" | "fixture" | "gauge" | "script" | "outputs"
+    kind: str                         # "source" | "tool" | "geometry" | "fixture" | "gauge" | "script" | "outputs"
     tool_name: str
     inputs: tuple[Terminal, ...] = ()
     outputs: tuple[Terminal, ...] = ()
@@ -111,6 +111,7 @@ IMAGE_OUT = Terminal("image", IMAGE, "Ảnh", tip="Ảnh xám đang mở")
 CALIB_OUT = Terminal("calib", CALIB, "px → mm", tip="Phép đổi pixel sang mm gắn trong job")
 IMAGE_IN = Terminal("image", IMAGE, "Ảnh")
 ROI_IN = Terminal("roi_T", TRANSFORM, "Dời ROI theo", tip="ROI vẽ trên ảnh train được dời và xoay theo phép T này", optional=True)
+PLACE_IN = replace(ROI_IN, label="Dời theo", tip="Hình đặt bằng tọa độ trên ảnh train được dời và xoay theo phép T này")      # tool dựng hình (buổi 25)
 CALIB_IN = Terminal("calib", CALIB, "px → mm", tip="Cần hiệu chuẩn vì số đo tính bằng mm")
 PASSED = Terminal("passed", BOOL, "passed", tip="Đạt / không đạt")
 
@@ -133,7 +134,7 @@ def _pick_output(node: Node, want: str) -> str:
 
 def job_graph(pipeline) -> Graph:
     """Pipeline → các bước với đầu nối và dây. Thứ tự giữ nguyên thứ tự chạy, nên dây luôn đi từ trên xuống."""
-    from .pipeline import UNWIRED, FixtureStep, GaugeStep, ScriptStep          # pipeline import tool, tool import module này: nạp muộn để khỏi vòng tròn
+    from .pipeline import UNWIRED, FixtureStep, GaugeStep, GeometryStep, ScriptStep          # pipeline import tool, tool import module này: nạp muộn để khỏi vòng tròn
     nodes: list[Node] = [Node(IMAGE_NODE, "Ảnh vào", "source", "", outputs=(IMAGE_OUT,))]
     links: list[Link] = []
     if any(n in (IMAGE_NODE, CALIB_NODE, OUTPUTS_NODE) for n in pipeline.names()):
@@ -174,8 +175,11 @@ def job_graph(pipeline) -> Graph:
             node = Node(s.name, s.name, "script", "Script", inputs, _with_extra(outputs, extra.get(s.name, [])))
         else:
             lost = s.fixture == UNWIRED            # mất dây (Fixture bị xóa) khác với "đứng yên theo ảnh": phải nối lại
-            inputs = (IMAGE_IN,) + ((replace(ROI_IN, optional=not lost),) if s.roi is not None else ())
-            connect(IMAGE_NODE, IMAGE_OUT.name, s.name, IMAGE_IN)
+            if isinstance(s, GeometryStep):        # không nhìn ảnh; đầu vào nguồn đứng trước để khớp thứ tự `sources`
+                inputs = s.tool.source_terminals(None) + ((replace(PLACE_IN, optional=not lost),) if s.tool.placed else ())
+            else:
+                inputs = (IMAGE_IN,) + ((replace(ROI_IN, optional=not lost),) if s.roi is not None else ())
+                connect(IMAGE_NODE, IMAGE_OUT.name, s.name, IMAGE_IN)
             if s.fixture is not None and not lost:
                 connect(s.fixture, "T", s.name, ROI_IN)
             for k in s.links:
@@ -184,7 +188,7 @@ def job_graph(pipeline) -> Graph:
                 inputs += (term,)
                 if k.source != UNWIRED:
                     connect(k.source, k.output, s.name, term)
-            node = Node(s.name, s.name, "tool", s.tool.name, inputs, _with_extra(s.tool.outputs() + _code_outputs(s.code, " (từ code)"), extra.get(s.name, [])))
+            node = Node(s.name, s.name, "geometry" if isinstance(s, GeometryStep) else "tool", s.tool.name, inputs, _with_extra(s.tool.outputs() + _code_outputs(s.code, " (từ code)"), extra.get(s.name, [])))
         for term, src in zip(inputs, getattr(s, "sources", ())):
             if src == UNWIRED:
                 continue

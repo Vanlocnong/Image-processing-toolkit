@@ -366,6 +366,46 @@ def plate_gauge_pipeline(train_image: np.ndarray, train_pose=(320.0, 240.0, 0.0)
 
 
 
+# Phép đo của job dựng hình (buổi 25). Danh nghĩa tính từ PLATE: góc tấm (±190, −120), lỗ (±120, 60), tâm tấm (0, 0).
+GEOMETRY_GAUGES = (
+    ("g_goc_vuong", "value", ("goc_tren_trai",), "angle_deg", 90.0, 0.15, 0.15),
+    ("g_goc_toi_lo_trai", "distance", ("goc_tren_trai", "lo_trai"), None, float(np.hypot(70, 180)), 0.20, 0.20),
+    ("g_goc_toi_lo_phai", "distance", ("goc_tren_phai", "lo_phai"), None, float(np.hypot(70, 180)), 0.20, 0.20),
+    ("g_hai_lo_song_song", "angle", ("canh_tren", "noi_hai_lo"), None, 0.0, 0.10, 0.10),
+    ("g_lech_giua", "distance", ("giua_hai_lo", "tam_tam"), None, 60.0, 0.20, 0.20),
+)
+
+
+def geometry_pipeline(train_image: np.ndarray, train_pose=(320.0, 240.0, 0.0)):
+    """plate_pipeline + bốn cạnh tấm ⇒ ba góc, tâm tấm, đường nối hai lỗ, trục giữa vuông góc với cạnh trên (buổi 25).
+
+    Góc nhọn, tâm tấm và trục giữa không có trên ảnh: chỉ dựng ra mới đo được."""
+    from vision_toolkit.core import RotatedRectROI
+    from vision_toolkit.core.links import ParamLink
+    from vision_toolkit.tools import CreateCircleTool, CreateLineTool, GaugeTool, IntersectLineLineTool, LineFinderTool
+
+    p = plate_pipeline(train_image, train_pose)
+    p.name = "dung_hinh"
+    W2, H2 = PLATE["size"][0] / 2, PLATE["size"][1] / 2
+    # ROI quét từ ngoài vào trong tấm, nên cạnh nào cũng là tối → sáng
+    for name, (u, v), length, turn in (("canh_trai", (-W2, 0), 160, 0), ("canh_phai", (W2, 0), 160, 180), ("canh_duoi", (0, H2), 200, 270)):
+        x, y = (float(c) for c in plate_to_image(train_pose, u, v))
+        p.add_tool(name, LineFinderTool(polarity="dark_to_light"), RotatedRectROI(x, y, 40, length, train_pose[2] + turn), fixture="fx_2lo")
+    p.add_geometry("goc_tren_trai", IntersectLineLineTool(), "canh_tren", "canh_trai")
+    p.add_geometry("goc_tren_phai", IntersectLineLineTool(), "canh_tren", "canh_phai")
+    p.add_geometry("goc_duoi_trai", IntersectLineLineTool(), "canh_duoi", "canh_trai")
+    p.add_geometry("tam_tam", CreateCircleTool(mode="points"), "goc_tren_trai", "goc_tren_phai", "goc_duoi_trai")
+    p.add_geometry("noi_hai_lo", CreateLineTool(mode="points"), "lo_trai", "lo_phai")
+    p.add_geometry("truc_giua", CreateLineTool(mode="point_line", angle_deg=90), "tam_tam", "canh_tren")
+    p.add_geometry("giua_hai_lo", IntersectLineLineTool(), "noi_hai_lo", "truc_giua")
+    p.add_geometry("vong_dem", CreateCircleTool(mode="center"), "lo_phai", links=(ParamLink("radius", "lo_phai", "r", 25, 40, gain=1.5),))
+    for name, mode, sources, field, nominal, tm, tp in GEOMETRY_GAUGES:
+        p.add_gauge(name, GaugeTool(mode=mode, nominal=round(nominal, 3), tol_minus=tm, tol_plus=tp), *sources, field=field)
+    p.add_output("goc_vuong", "g_goc_vuong", "measured").add_output("goc_toi_lo_trai", "g_goc_toi_lo_trai", "measured")
+    p.add_output("goc_toi_lo_phai", "g_goc_toi_lo_phai", "measured").add_output("song_song", "g_hai_lo_song_song", "measured")
+    return p
+
+
 def light_pipeline(train_image: np.ndarray, train_pose=(320.0, 240.0, 0.0)):
     """plate_gauge_pipeline + ngưỡng soi vết bẩn đi theo độ sáng nền + mục [Outputs] (buổi 22)."""
     from vision_toolkit.core import RotatedRectROI, job_edit

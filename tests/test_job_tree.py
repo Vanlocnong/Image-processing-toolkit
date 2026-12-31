@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from vision_toolkit.core import RectROI
-from vision_toolkit.core.pipeline import Pipeline, ScriptStep
+from vision_toolkit.core.pipeline import GeometryStep, Pipeline, ScriptStep
 from vision_toolkit.core.terminals import (ACCEPTS, CALIB_NODE, IMAGE_NODE, LINE, POINT, TYPE_LABELS, can_connect, job_graph,
                                            read_output)
 from vision_toolkit.core.tool import ResultTool, Tool
@@ -64,6 +64,8 @@ def test_wires_match_what_the_pipeline_uses(path):
             want = [i.source for i in s.inputs]
         elif hasattr(s, "sources"):
             want = list(s.sources) + ([CALIB_NODE] if getattr(getattr(s, "tool", None), "needs_calibration", False) else [])
+            if isinstance(s, GeometryStep):                       # bước dựng hình còn nhận Fixture và số đo cho tham số
+                want += ([s.fixture] if s.fixture else []) + [k.source for k in s.links]
         else:
             want = [IMAGE_NODE] + ([s.fixture] if s.fixture else []) + [k.source for k in s.links]
         assert sorted(got) == sorted(want), s.name
