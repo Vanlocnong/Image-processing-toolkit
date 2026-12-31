@@ -5,6 +5,7 @@ Kết quả:
     samples/plate/*.png                  ảnh 640×480: train + 6 ảnh vật lệch + 5 ảnh lỗi
     samples/plate/ground_truth.json      tư thế thật (x, y, góc) của tấm trong từng ảnh + kích thước thật
     vision_toolkit/jobs/buoi12_do_luong.json       như trên + 7 phép đo có dung sai (Gauge)
+    vision_toolkit/jobs/buoi25_dung_hinh.json      buổi 11 + ba góc tấm, tâm tấm, trục giữa dựng từ các cạnh
     vision_toolkit/jobs/buoi11_tam_chi_tiet.json   Pipeline đã train trên train.png (mở bằng viewer: Pipeline ▸ Mở)
 
 Tư thế = (x tâm tấm, y tâm tấm, góc°), θ > 0 = quay cùng chiều kim đồng hồ trên màn hình.
@@ -19,12 +20,13 @@ import cv2
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))      # import được tests.synthetic (editable install chỉ map vision_toolkit)
-from tests.synthetic import PLATE, make_plate, plate_gauge_pipeline, plate_pipeline        # noqa: E402
+from tests.synthetic import PLATE, geometry_pipeline, make_plate, plate_gauge_pipeline, plate_pipeline        # noqa: E402
 from vision_toolkit.io.pipeline_file import save_pipeline           # noqa: E402
 
 OUT = ROOT / "samples" / "plate"
 JOB = ROOT / "vision_toolkit" / "jobs" / "buoi11_tam_chi_tiet.json"
 JOB12 = JOB.with_name("buoi12_do_luong.json")
+JOB25 = JOB.with_name("buoi25_dung_hinh.json")
 TRAIN_POSE = (320.0, 240.0, 0.0)
 
 IMAGES = {
@@ -61,6 +63,8 @@ def main():
     p = plate_pipeline(train, TRAIN_POSE)
     save_pipeline(JOB, p, "samples/plate/train.png")
     save_pipeline(JOB12, plate_gauge_pipeline(train, TRAIN_POSE), "samples/plate/train.png")
+    save_pipeline(JOB25, geometry_pipeline(train, TRAIN_POSE), "samples/plate/train.png")
+    print(f"Đã ghi {JOB25.relative_to(ROOT)}")
     print(f"Đã ghi {JOB12.relative_to(ROOT)}")
     print(f"Đã ghi {JOB.relative_to(ROOT)}: {p}")
 

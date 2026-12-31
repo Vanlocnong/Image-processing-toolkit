@@ -30,14 +30,14 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QHeaderView, QMe
                                QToolTip, QTreeWidgetItem)
 
 from ..core.job_edit import connect_error, move_error, move_range, output_error, param_error, script_input_error
-from ..core.links import fmt
+from ..core.links import fmt, linkable_params
 from ..core.pipeline import PipelineResult, ToolStep
 from ..core.terminals import (BOOL, IMAGE, NUMBER, OUTPUT_IN, OUTPUTS_NODE, PARAM_IN, ROI_IN, SCRIPT_IN, TEXT, TRANSFORM, TYPE_LABELS, Graph, Link, Node, Terminal, job_graph, read_output)
 from ..core.fixture import offset_from_train
 from ..core.text_rule import short
 
 NODE, TERM, IS_INPUT = (Qt.ItemDataRole.UserRole + i for i in range(3))
-STEP_KINDS = ("tool", "fixture", "gauge", "script")       # còn lại: "source" (Ảnh vào, Hiệu chuẩn) và "outputs", không phải bước chạy
+STEP_KINDS = ("tool", "geometry", "fixture", "gauge", "script")       # còn lại: "source" (Ảnh vào, Hiệu chuẩn) và "outputs", không phải bước chạy
 NEW = "+"                                      # thả vào dòng tên để tạo đầu nối mới, chứ không phải vào một đầu nối có sẵn
 ROW_H, ARROW_W, GAP, LANE_W = 21, 22, 10, 9
 
@@ -163,7 +163,7 @@ class JobTree(QTreeWidget):
     output_requested = Signal(str, str)                 # bước, đầu ra: thêm vào [Outputs]
     output_rename_requested = Signal(str)
     output_move_requested = Signal(str, int)
-    edit_requested = Signal(str)                        # sửa tham số và ROI của bước tool
+    edit_requested = Signal(str)                        # sửa tham số và ROI của bước tool, hoặc cách dựng của bước dựng hình
     remove_requested = Signal(str)
     rename_requested = Signal(str)
     drag_hint = Signal(str)                             # đang kéo: lý do chỗ này không thả được, "" = hết vướng
@@ -362,7 +362,7 @@ class JobTree(QTreeWidget):
                 if link is None:
                     lines.append("Không nối" if term.optional else "Chưa nối: bước này sẽ báo lỗi khi chạy")
                     if term.name == ROI_IN.name and not term.optional:
-                        lines.append("Kéo dây từ một Fixture, hoặc bấm chuột phải để cho ROI đứng yên theo ảnh")
+                        lines.append("Kéo dây từ một Fixture, hoặc bấm chuột phải để cho đứng yên theo ảnh")
                 elif link.ok:
                     lines.append(f"Lấy từ: {self.link_source_text(link)}")
                     if term.name.startswith(PARAM_IN):
@@ -570,7 +570,7 @@ class JobTree(QTreeWidget):
         type_ = self.graph.node(key).output(name).type
         out = {}
         if type_ == NUMBER:
-            out = {n.key: param_error(self._pipeline, key, name, n.key) for n in self.graph.nodes if n.kind == "tool"}
+            out = {n.key: param_error(self._pipeline, key, name, n.key) for n in self.graph.nodes if n.kind in ("tool", "geometry")}
             out |= {n.key: script_input_error(self._pipeline, key, name, n.key) for n in self.graph.nodes if n.kind == "script"}
         if type_ in (NUMBER, BOOL, TEXT):
             out[OUTPUTS_NODE] = output_error(self._pipeline, key, name)
@@ -793,6 +793,11 @@ class JobTree(QTreeWidget):
                 if node.kind == "tool":
                     menu.addAction("Sửa tham số và ROI…", lambda: self.edit_requested.emit(node.key))
                     menu.addAction("Cho tham số nhận số đo…", lambda: self.param_requested.emit("", "", node.key, ""))
+                if node.kind == "geometry":
+                    menu.addAction("Sửa cách dựng…", lambda: self.edit_requested.emit(node.key))
+                    if linkable_params(self._pipeline.step(node.key).tool):
+                        menu.addAction("Cho tham số nhận số đo…", lambda: self.param_requested.emit("", "", node.key, ""))
+                    menu.addSeparator()
                 if node.kind in ("tool", "script"):
                     menu.addAction("Viết code…", lambda: self.code_requested.emit(node.key))
                     menu.addSeparator()
@@ -845,6 +850,7 @@ class JobTree(QTreeWidget):
         step = self._pipeline.step(node.key)
         if term.name == ROI_IN.name and isinstance(step, ToolStep):
             if step.fixture is not None:
-                menu.addAction("Bỏ dây, cho ROI đứng yên theo ảnh\tDelete", lambda: self.disconnect_requested.emit(*here))
+                what = "hình" if node.kind == "geometry" else "ROI"
+                menu.addAction(f"Bỏ dây, cho {what} đứng yên theo ảnh\tDelete", lambda: self.disconnect_requested.emit(*here))
         elif term.name.startswith("src") and self.links_of(node.key, term, True):
             menu.addAction("Bỏ dây\tDelete", lambda: self.disconnect_requested.emit(*here))

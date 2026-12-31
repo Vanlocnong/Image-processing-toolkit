@@ -138,7 +138,7 @@ def why_not_linkable(tool, name: str) -> str:
         if getattr(tool, other) != value:
             return (f"{p.label!r} đang không có tác dụng: chỉ dùng khi {tool.param(other).label!r} = {value}. "
                     f"Sửa tham số của bước đó trước")
-    return ""
+    return tool.why_not_linkable(name)
 
 
 def linkable_params(tool) -> list[Param]:

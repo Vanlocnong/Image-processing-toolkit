@@ -69,7 +69,7 @@ from ..io.job_config import Job, RunConfig, changed_parts, load_job, save_job
 from ..io.tool_file import load_tool, save_tool
 from ..core import job_edit
 from ..core.links import ParamLink
-from ..core.pipeline import DAT, LOI, UNWIRED, FixtureStep, GaugeStep, Pipeline, PipelineResult, ScriptStep, ToolStep, script_inputs
+from ..core.pipeline import DAT, LOI, UNWIRED, FixtureStep, GaugeStep, GeometryStep, Pipeline, PipelineResult, ScriptStep, ToolStep, script_inputs
 from ..core.script import AFTER_RUN, RUN, Script, ScriptError, ScriptRun, run_step_script, run_tool_script
 from ..core.transform import Transform2D
 from ..tools.pattern_match import train_template
@@ -82,11 +82,12 @@ from .font_box import FontBox
 from .code_panel import AllowCodeDialog, CodePanel, readable
 from .image_view import LABEL_MODES, ImageView
 from .job_tree import JobTree
+from .geometry_dialog import GEOMETRY_MODES, GeometryDialog
 from .link_dialog import ParamLinkDialog
 from .qt_image import gray_to_qimage
 from .profile_plot import ProfilePlot
 from ..core.params import Param
-from .tool_registry import GAUGE, PIPELINE_SPECS, TOOLS, ToolSpec, mm_text
+from .tool_registry import GAUGE, GEOMETRY, PIPELINE_SPECS, TOOLS, ToolSpec, mm_text
 
 ROOT_DIR = app_paths.resource_root()                  # mã nguồn: thư mục dự án; bản .exe: thư mục _internal
 SAMPLES_DIR = ROOT_DIR / "samples" / "images"
@@ -1520,6 +1521,12 @@ class MainWindow(QMainWindow):
         menu.addAction("Fixture từ một tư thế (mẫu tìm được)", lambda: self.add_fixture_step(1))
         menu.addAction("Fixture từ hai điểm (hai lỗ)", lambda: self.add_fixture_step(2))
         menu.addSeparator()
+        build = menu.addMenu("Dựng hình (đường, vòng tròn, giao điểm)")
+        for tool_name, modes in GEOMETRY_MODES.items():
+            build.addSeparator()
+            for mode, text in modes.items():
+                build.addAction(f"{tool_name}: {text}", lambda t=tool_name, m=mode: self.add_geometry_step(t, m))
+        menu.addSeparator()
         for mode, text in GAUGE_MODES:
             menu.addAction(f"Gauge: {text}", lambda mode=mode: self.add_gauge_step(mode))
         menu.addSeparator()
@@ -1703,6 +1710,27 @@ class MainWindow(QMainWindow):
         name = job_edit.free_name(self.pipeline, "g")
         return self._edit(f"thêm {name}", lambda: self._insert(job_edit.new_gauge(name, GAUGE.tool_cls(mode=mode))), name)
 
+    def add_geometry_step(self, tool_name: str, mode: str = "") -> bool:
+        if self.pipeline is None and not self.new_job():
+            return False
+        tool = GEOMETRY[tool_name].tool_cls(**({"mode": mode} if mode else {}))
+        name = job_edit.free_name(self.pipeline, {"CreateLine": "duong", "CreateCircle": "vong"}.get(tool_name, "giao"))
+        return self._edit(f"thêm {name}", lambda: self._insert(job_edit.new_geometry(self.pipeline, name, tool)), name)
+
+    def edit_geometry_dialog(self, name: str) -> bool:
+        if self._edit_in_the_way():
+            return False
+        dlg = GeometryDialog(self.pipeline.step(name), self)
+        if dlg.exec() != QDialog.DialogCode.Accepted or not dlg.changes():
+            return False
+        return self.set_geometry(name, **dlg.changes())
+
+    def set_geometry(self, name: str, **params) -> bool:
+        def change():
+            again = job_edit.set_geometry(self.pipeline, name, **params)
+            return f"Train lại {', '.join(again)} vì lấy vị trí từ bước này" if again else ""
+        return self._edit(f"sửa {name}", change, name, box=True)
+
     def add_script_step(self) -> bool:
         if self.pipeline is None and not self.new_job():
             return False
@@ -1710,10 +1738,18 @@ class MainWindow(QMainWindow):
         return self._edit(f"thêm {name}", lambda: self._insert(job_edit.new_script(name)), name)
 
     def _insert(self, step) -> str:
-        # Gauge chỉ đọc kết quả, đặt cuối job thì nối được với mọi bước
-        job_edit.insert_step(self.pipeline, step, None if isinstance(step, (GaugeStep, ScriptStep)) else self._insert_index())
+        # Gauge chỉ đọc kết quả, đặt cuối job thì nối được với mọi bước. Bước dựng hình cũng vậy, nhưng Gauge phải đọc được nó: đặt ngay sau bước
+        # tool / Fixture cuối cùng, không theo dòng đang chọn (dòng đó thường chính là một bước nguồn nằm ở trên).
+        index = self._insert_index()
+        if isinstance(step, (GaugeStep, ScriptStep)):
+            index = None
+        elif isinstance(step, GeometryStep):
+            index = max((i + 1 for i, s in enumerate(self.pipeline.steps) if isinstance(s, (ToolStep, FixtureStep))), default=0)
+        job_edit.insert_step(self.pipeline, step, index)
         if isinstance(step, ScriptStep):
             return "Kéo các số cần dùng thả vào tên bước này, rồi bấm đúp để viết code"
+        if isinstance(step, GeometryStep) and not step.tool.source_terminals(None):
+            return "Bấm đúp để gõ số" + (", và kéo Phép dời T của một Fixture vào \"Dời theo\"" if step.fixture == UNWIRED else "")
         return "Kéo dây vào các dòng \"chưa nối\"" + (", rồi bấm đúp để đặt dung sai" if isinstance(step, GaugeStep) else "")
 
     def remove_step(self, name: str) -> bool:
@@ -1881,7 +1917,9 @@ class MainWindow(QMainWindow):
     def activate_step(self, name: str):
         """Bấm đúp một bước: Gauge mở dung sai, tool lên bảng điều khiển để sửa."""
         step = self.pipeline.step(name)
-        if isinstance(step, (ToolStep, ScriptStep)):
+        if isinstance(step, GeometryStep):
+            self.edit_geometry_dialog(name)
+        elif isinstance(step, (ToolStep, ScriptStep)):
             self.begin_step_edit(name)
         elif isinstance(step, GaugeStep):
             self.edit_gauge_dialog()
@@ -1895,6 +1933,8 @@ class MainWindow(QMainWindow):
             return False
         step = self.pipeline.step(name)
         why = ""
+        if isinstance(step, GeometryStep):
+            return self.edit_geometry_dialog(name)
         if isinstance(step, ScriptStep):
             return self._begin_script_edit(step)
         if self.image is None:
@@ -2170,6 +2210,8 @@ class MainWindow(QMainWindow):
             elif isinstance(step, GaugeStep):
                 src = f"{step.sources[0]}.{step.field}" if step.field else ", ".join(s or "chưa nối" for s in step.sources)
                 tool = f"Gauge {step.tool.mode} ← {src}"
+            elif isinstance(step, GeometryStep):
+                tool = " ← ".join(t for t in (step.tool.name, ", ".join(s or "chưa nối" for s in step.sources)) if t)
             else:
                 tool = "Fixture ← " + ", ".join(s or "chưa nối" for s in step.sources) if hasattr(step, "sources") else step.tool.name
             if hasattr(step, "fixture") and isinstance(step.fixture, str):

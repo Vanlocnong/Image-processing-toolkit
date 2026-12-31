@@ -18,6 +18,7 @@ from ..tools.blob import BlobTool
 from ..tools.circle_line_fit import CircleFinderTool, LineFinderTool
 from ..tools.code_reader import CodeReaderTool
 from ..tools.gauge import TEXT_UNIT, GaugeTool, value_mm
+from ..tools.geometry import CreateCircleTool, CreateLineTool, IntersectLineLineTool
 from ..tools.histogram import HistogramTool
 from ..tools.mtf_sfr import MtfSfrTool
 from ..tools.ocr import OcrTool
@@ -365,5 +366,36 @@ def mm_text(r: ToolResult, calib) -> str:
 GAUGE = ToolSpec(tool_cls=GaugeTool, roi_kinds=(), table=_gauge_table, summary=_gauge_summary,
                  description="Đo từ kết quả các bước trước rồi so dung sai.")
 
+
+# --- Dựng hình (buổi 25): cũng chỉ chạy trong Pipeline ---
+
+def _gain_row(v) -> list[list]:
+    return [["sai số nhân lên", f"{v['error_gain']:.2f} lần"]] if "error_gain" in v else []
+
+
+def _line_table(r: ToolResult):
+    v = r.values
+    return ["đại lượng", "giá trị"], [["đi qua x", f"{v['x']:.3f}"], ["đi qua y", f"{v['y']:.3f}"], ["góc", f"{v['angle_deg']:.3f}°"]]
+
+
+def _circle_table(r: ToolResult):
+    v = r.values
+    return ["đại lượng", "giá trị"], [["tâm x", f"{v['cx']:.3f}"], ["tâm y", f"{v['cy']:.3f}"], ["bán kính", f"{v['r']:.3f} px"], *_gain_row(v)]
+
+
+def _intersect_table(r: ToolResult):
+    v = r.values
+    return ["đại lượng", "giá trị"], [["giao điểm x", f"{v['x']:.3f}"], ["giao điểm y", f"{v['y']:.3f}"],
+                                      ["góc giữa hai đường", f"{v['angle_deg']:.3f}°"], *_gain_row(v)]
+
+
+GEOMETRY: dict[str, ToolSpec] = {s.name: s for s in (
+    ToolSpec(CreateLineTool, (), _line_table, lambda r: f"qua ({r['x']:.2f}, {r['y']:.2f})   ·   góc = {r['angle_deg']:.3f}°" if r.success else "",
+             "Dựng đường thẳng từ điểm, đường hoặc số gõ tay."),
+    ToolSpec(CreateCircleTool, (), _circle_table, lambda r: f"tâm ({r['cx']:.2f}, {r['cy']:.2f})   ·   r = {r['r']:.3f} px" if r.success else "",
+             "Dựng vòng tròn từ tâm và bán kính, hoặc qua ba điểm."),
+    ToolSpec(IntersectLineLineTool, (), _intersect_table,
+             lambda r: f"({r['x']:.2f}, {r['y']:.2f})   ·   góc = {r['angle_deg']:.3f}°" if r.success else "", "Giao điểm và góc của hai đường."))}
+
 # Tra cách trình bày theo tên Tool cho khung Pipeline: mọi Tool + các Tool chỉ có trong Pipeline
-PIPELINE_SPECS: dict[str, ToolSpec] = {**TOOLS, GAUGE.name: GAUGE}
+PIPELINE_SPECS: dict[str, ToolSpec] = {**TOOLS, GAUGE.name: GAUGE, **GEOMETRY}

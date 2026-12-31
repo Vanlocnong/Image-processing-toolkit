@@ -277,6 +277,22 @@ def run(report_path: str | Path, screenshot: str | Path | None = None) -> int:
         finally:
             fresh.close()
 
+    def geometry():
+        """Buổi 25: góc tấm, đường nối hai lỗ, vòng tròn qua ba góc; lỗ khoan lệch 1 px phải KHÔNG ĐẠT."""
+        fresh = MainWindow()
+        try:
+            assert fresh.load_pipeline_file(app_paths.bundled_jobs_dir() / "buoi25_dung_hinh.json")
+            for stem, want in (("lech_4_xoay_lon", DAT), ("loi_lo_khoan_lech", KHONG_DAT), ("loi_mat_dau_F", LOI)):
+                assert fresh.open_image(root / "samples" / "plate" / f"{stem}.png")
+                res = fresh.pipeline_result
+                assert res.verdict == want, f"{stem} ra {res.verdict}, đúng phải là {want}"
+                for name, value in res.outputs.items():
+                    if value is not None:
+                        numbers[f"hinh.{stem}.{name}"] = float(value)
+            return "góc, đường, vòng tròn dựng từ số đo"
+        finally:
+            fresh.close()
+
     def user_dir_writable():
         d = app_paths.user_jobs_dir()
         d.mkdir(parents=True, exist_ok=True)
@@ -307,6 +323,7 @@ def run(report_path: str | Path, screenshot: str | Path | None = None) -> int:
         check("số đo vào tham số, [Outputs], sửa tool", linked_params)
         check("code trong job", code_in_job)
         check("đọc mã và chữ in", codes_and_text)
+        check("dựng hình từ số đo", geometry)
         check("ghi được vào thư mục người dùng", user_dir_writable)
         check("có đủ ảnh mẫu và icon", lambda: _bundled(root))
         check("không mượn file ngoài gói", self_contained)

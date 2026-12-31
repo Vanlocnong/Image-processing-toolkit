@@ -88,13 +88,13 @@ def point_from_result(result: ToolResult) -> tuple[float, float]:
 
 
 def line_from_result(result: ToolResult) -> tuple[tuple[float, float], float]:
-    """Đường thẳng (điểm, góc độ). Chỉ nhận LineFinder và Fixture (trục x).
+    """Đường thẳng (điểm, góc độ). Chỉ nhận LineFinder, CreateLine (buổi 25) và Fixture (trục x).
 
     CircleFinder / Blob cũng có pose nhưng góc = 0 chỉ là "không biết góc": dùng nó làm đường sẽ ra số vô nghĩa
     mà trông vẫn hợp lý, nên phải chặn.
     """
-    if result.pose is None or result.tool_name not in ("LineFinder", "Fixture"):
-        raise ValueError(f"{result.tool_name} không cho đường thẳng (cần LineFinder hoặc Fixture)")
+    if result.pose is None or result.tool_name not in ("LineFinder", "CreateLine", "Fixture"):
+        raise ValueError(f"{result.tool_name} không cho đường thẳng (cần LineFinder, CreateLine hoặc Fixture)")
     return (result.pose.tx, result.pose.ty), result.pose.angle_deg
 
 

@@ -21,6 +21,7 @@ Kéo ra ngoài khoảng thì từ chối, không tự cắt dây: mất một d�
 """
 from __future__ import annotations
 
+import copy
 import re
 from collections.abc import Callable
 from dataclasses import replace
@@ -28,7 +29,7 @@ from typing import Any
 
 from .fixture import Fixture
 from .links import JobOutput, ParamLink, ScriptInput, linkable_params, why_not_linkable
-from .pipeline import UNWIRED, FixtureStep, GaugeStep, Pipeline, ScriptStep, ToolStep
+from .pipeline import UNWIRED, FixtureStep, GaugeStep, GeometryStep, Pipeline, ScriptStep, ToolStep
 from .terminals import (BOOL, CALIB_IN, CALIB_NODE, IMAGE_IN, IMAGE_NODE, LINE, NUMBER, OUTPUT_IN, OUTPUTS_NODE, PARAM_IN, POINT, ROI_IN,
                         SCRIPT_IN, TEXT, TYPE_LABELS, can_connect, job_graph)
 
@@ -39,7 +40,7 @@ Step = ToolStep | FixtureStep | GaugeStep | ScriptStep
 def step_sources(step: Step) -> list[str]:
     """Tên các bước mà `step` đang lấy kết quả (không kể đầu vào chưa nối)."""
     if isinstance(step, ToolStep):
-        refs = [step.fixture, *(k.source for k in step.links)]
+        refs = [*getattr(step, "sources", ()), step.fixture, *(k.source for k in step.links)]
     else:
         refs = [k.source for k in step.inputs] if isinstance(step, ScriptStep) else list(step.sources)
     return [r for r in refs if r not in (None, UNWIRED)]
@@ -97,6 +98,9 @@ def _retrain_after(steps: list[Step], name: str, moved: bool = True) -> list[Ste
         if isinstance(s, FixtureStep):
             out.append(_forget(s) if places & set(s.sources) else s)
             continue
+        if isinstance(s, GeometryStep) and places & set(s.sources):       # hình dựng từ một điểm vừa dời thì cũng dời
+            changed.add(s.name)
+            places.add(s.name)
         refs = s.sources if isinstance(s, GaugeStep) else [k.source for k in (s.inputs if isinstance(s, ScriptStep) else s.links)]
         if changed & set(refs):
             changed.add(s.name)
@@ -119,6 +123,34 @@ def new_fixture(name: str, n_sources: int) -> FixtureStep:
 
 def new_gauge(name: str, tool) -> GaugeStep:
     return GaugeStep(name, tool, (UNWIRED,) * len(tool.source_terminals(None)))
+
+
+def new_geometry(pipeline: Pipeline, name: str, tool) -> GeometryStep:
+    return GeometryStep(name, tool, sources=(UNWIRED,) * len(tool.source_terminals(None)), fixture=_first_place(pipeline, tool))
+
+
+def _first_place(pipeline: Pipeline, tool) -> str | None:
+    """Hình đặt bằng tọa độ ảnh train, trong job có Fixture: để CHƯA NỐI (báo LỖI) cho người dùng chọn, không âm thầm cho đứng yên theo ảnh."""
+    return UNWIRED if tool.placed and any(isinstance(s, FixtureStep) for s in pipeline.steps) else None
+
+
+def set_geometry(pipeline: Pipeline, name: str, **params) -> list[str]:
+    """Đổi cách dựng / tham số của một bước dựng hình. Đầu vào nào của cách dựng mới cùng kiểu với đầu vào cũ ở đúng vị trí đó thì giữ dây,
+    còn lại thành chưa nối. Trả về tên các Fixture phải train lại."""
+    step = pipeline.step(name)
+    if not isinstance(step, GeometryStep):
+        raise ValueError(f"{name} không phải bước dựng hình")
+    tool = copy.copy(step.tool)
+    tool.set_params(**params)
+    old = step.tool.source_terminals(None)
+    sources = tuple(step.sources[i] if i < len(old) and old[i].type == t.type else UNWIRED for i, t in enumerate(tool.source_terminals(None)))
+    if not tool.shared_source_ok:                # vd. gốc và trục x của cùng một Fixture: đổi cách dựng thì không còn hợp lệ
+        sources = tuple(UNWIRED if s in sources[:i] else s for i, s in enumerate(sources))
+    fixture = None if not tool.placed else step.fixture if step.tool.placed else _first_place(pipeline, tool)
+    new = replace(step, tool=tool, sources=sources, fixture=fixture)
+    before = set(pipeline.untrained())
+    _commit(pipeline, _retrain_after([new if s.name == name else s for s in pipeline.steps], name))
+    return [n for n in pipeline.untrained() if n not in before]
 
 
 def new_script(name: str) -> ScriptStep:
@@ -166,6 +198,8 @@ def _swap_refs(step: Step, old: str, new: str) -> Step:
     if old not in step_sources(step):
         return step
     if isinstance(step, ToolStep):
+        if isinstance(step, GeometryStep):
+            step = replace(step, sources=tuple(new if s == old else s for s in step.sources))
         return replace(step, fixture=new if step.fixture == old else step.fixture,
                        links=tuple(replace(k, source=new) if k.source == old else k for k in step.links))
     if isinstance(step, ScriptStep):
@@ -237,14 +271,14 @@ def _wired(pipeline: Pipeline, src: str, src_out: str, dst: str, dst_in: str) ->
         raise ValueError(f"{src} là Gauge: Gauge đo từ tool hoặc Fixture, không đo từ Gauge khác")
     if names.index(src) > names.index(dst):
         raise ValueError(f"{src} nằm dưới {dst}: lúc {dst} chạy thì {src} chưa có kết quả. Kéo {src} lên trên trước")
-    if isinstance(step, ToolStep):
+    if isinstance(step, ToolStep) and dst_in == ROI_IN.name:
         new = replace(step, fixture=src)
     elif isinstance(step, ScriptStep):
         name = dst_in.removeprefix(SCRIPT_IN)
         new = replace(step, inputs=tuple(ScriptInput(name, src, src_out) if k.name == name else k for k in step.inputs))
     else:
         i = [t.name for t in graph.node(dst).inputs].index(dst_in)
-        if src in (s for k, s in enumerate(step.sources) if k != i):
+        if src in (s for k, s in enumerate(step.sources) if k != i) and not (isinstance(step, GeometryStep) and step.tool.shared_source_ok):
             raise ValueError(f"Hai đầu vào của {dst} không được cùng lấy từ {src}")
         sources = tuple(src if k == i else s for k, s in enumerate(step.sources))
         new = replace(step, sources=sources)
@@ -303,7 +337,7 @@ def disconnect(pipeline: Pipeline, dst: str, dst_in: str) -> None:
             raise ValueError(f"{dst} không có dây vào {dst_in.removeprefix(PARAM_IN)!r}")
     elif isinstance(step, ScriptStep) and dst_in.startswith(SCRIPT_IN):
         new = replace(step, inputs=tuple(k for k in step.inputs if SCRIPT_IN + k.name != dst_in))
-    elif isinstance(step, (FixtureStep, GaugeStep)) and dst_in.startswith("src"):
+    elif isinstance(step, (FixtureStep, GaugeStep, GeometryStep)) and dst_in.startswith("src"):
         i = int(dst_in[3:])
         new = _forget(replace(step, sources=tuple(UNWIRED if k == i else s for k, s in enumerate(step.sources))))
     else:
@@ -373,7 +407,7 @@ def set_code(pipeline: Pipeline, name: str, script) -> None:
     """Đặt code cho một bước tool hoặc bước Script. None = bỏ code. Đầu ra nào đang có dây mà code mới không còn tạo ra thì từ chối: để dây trỏ vào
     một số không tồn tại thì ảnh nào cũng LỖI."""
     step = pipeline.step(name)
-    if isinstance(step, ToolStep):
+    if isinstance(step, ToolStep) and not isinstance(step, GeometryStep):
         old, new = step.code, replace(step, code=script)
     elif isinstance(step, ScriptStep):
         old, new = step.script, replace(step, script=script)

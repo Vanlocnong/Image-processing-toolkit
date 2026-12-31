@@ -219,6 +219,10 @@ class Tool(ABC):
         """Lớp con ghi đè: kiểm tra liên quan nhiều tham số + tính sẵn những thứ suy ra từ tham số.
         Được gọi sau mỗi lần tham số đổi."""
 
+    def why_not_linkable(self, name: str) -> str:
+        """Lý do riêng của tool này khiến một tham số dạng số không nhận dây được. Rỗng = được."""
+        return ""
+
     def outputs(self, field: str | None = None) -> tuple[Terminal, ...]:
         """Đầu ra với tham số hiện tại. Lớp con ghi đè khi đầu ra phụ thuộc tham số (Caliper: chỉ mode "pair" mới có bề rộng).
         `field` chỉ dùng cho ResultTool."""
@@ -327,6 +331,51 @@ class ResultTool(Tool):
         t0 = time.perf_counter()
         try:
             r = self._process_results(results, field, calib)
+        except Exception as exc:
+            r = ToolResult(self.name, success=False, message=f"{type(exc).__name__}: {exc}")
+        r.elapsed_ms = (time.perf_counter() - t0) * 1000
+        return r
+
+
+class GeometryTool(ResultTool):
+    """Tool DỰNG hình mới (đường, vòng tròn, giao điểm) từ kết quả các bước trước (buổi 25). Khác Gauge: kết quả là hình có vị trí để bước sau
+    dùng tiếp, không có ĐẠT / KHÔNG ĐẠT.
+
+    Lớp con viết `_build(results, T, size)`. Pipeline gọi `run_geometry`."""
+
+    @property
+    def placed(self) -> bool:
+        """True = hình đặt bằng tọa độ gõ tay trên ảnh TRAIN, nên cần Fixture dời theo vật, giống ROI."""
+        return False
+
+    @property
+    def shared_source_ok(self) -> bool:
+        """True = hai đầu vào được lấy từ cùng một bước."""
+        return False
+
+    def used_params(self) -> tuple[str, ...]:
+        """Tham số có tác dụng với cách dựng đang chọn."""
+        return tuple(p.name for p in self.PARAMS)
+
+    def check_sources(self, n: int, field: str | None) -> None:
+        need = len(self.source_terminals(None))
+        if n != need or field:
+            raise ValueError(f"{self.name} cần {need} nguồn, nhận {n}" + (", và không dùng `field`" if field else ""))
+
+    def _process_results(self, results, field, calib=None):
+        raise ValueError(f"{self.name} là tool dựng hình, không phải Gauge")
+
+    @abstractmethod
+    def _build(self, results: list[ToolResult], T: Transform2D, size: tuple[int, int]) -> ToolResult:
+        """T: phép dời ảnh train → ảnh này, chỉ dùng khi `placed`. size = (rộng, cao) của ảnh, chỉ để vẽ."""
+
+    def run_geometry(self, results: list[ToolResult], T: Transform2D | None, size: tuple[int, int]) -> ToolResult:
+        t0 = time.perf_counter()
+        try:
+            self.check_sources(len(results), None)
+            r = self._build(results, T or Transform2D(), size)
+        except ValueError as exc:                # điều kiện hình học không thỏa: câu báo viết cho người dùng, không cần tên lỗi Python
+            r = ToolResult(self.name, success=False, message=str(exc))
         except Exception as exc:
             r = ToolResult(self.name, success=False, message=f"{type(exc).__name__}: {exc}")
         r.elapsed_ms = (time.perf_counter() - t0) * 1000
