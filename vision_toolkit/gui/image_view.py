@@ -79,13 +79,16 @@ class ImageView(QGraphicsView):
 
     # ------------------------------------------------------------------ dữ liệu
 
-    def set_image(self, image: np.ndarray):
+    def set_image(self, image: np.ndarray, keep_view: bool = False):
+        """keep_view: ảnh cùng cỡ thay chỗ ảnh đang hiện (Bayer → xám), giữ nguyên mức phóng to và chỗ đang nhìn."""
+        keep_view = keep_view and self.image is not None and self.image.shape == image.shape
         self.image = image
         self._pixmap_item.setPixmap(QPixmap.fromImage(gray_to_qimage(to_display_u8(image))))
         h, w = image.shape
         self.scene().setSceneRect(QRectF(-0.5, -0.5, w, h).adjusted(-w, -h, w, h))
         self.graphics, self.notice = [], ""
-        self.fit()
+        if not keep_view:
+            self.fit()
 
     def set_roi(self, roi: re_.RoiShape | None, emit: bool = True):
         self.roi = roi

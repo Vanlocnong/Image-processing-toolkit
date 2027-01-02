@@ -85,7 +85,7 @@ def run_batch(pipeline: Pipeline, source, on_item: Callable[[BatchItem, np.ndarr
         if frame.image is not None:
             t = time.perf_counter()
             try:
-                item.result = pipeline.run(frame.image)
+                item.result = pipeline.run(frame.image, from_raw=getattr(frame, "from_raw", False))
             except Exception as exc:        # Tool đã tự bắt lỗi của nó; tới đây là lỗi lập trình, vẫn không được mất lô
                 item.error = f"{type(exc).__name__}: {exc}"
             item.elapsed_ms = (time.perf_counter() - t) * 1000

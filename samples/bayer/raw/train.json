@@ -1,0 +1,17 @@
+{
+  "width": 640,
+  "height": 480,
+  "bits": 10,
+  "pattern": "RGGB",
+  "packing": "unpacked",
+  "align": "low",
+  "endian": "little",
+  "offset": 0,
+  "tail": 0,
+  "stride": 0,
+  "black_level": 64,
+  "gain_r": 1.6,
+  "gain_b": 1.4,
+  "method": "edge_aware",
+  "gray_bits": 8
+}

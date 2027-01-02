@@ -1,0 +1,358 @@
+{
+  "format": "vision_toolkit.pipeline",
+  "version": 8,
+  "name": "buoi26_anh_bayer",
+  "steps": [
+    {
+      "type": "tool",
+      "name": "doi_anh",
+      "tool": {
+        "tool": "ImageConvert",
+        "params": {
+          "direction": "bayer_to_gray",
+          "pattern": "RGGB",
+          "method": "edge_aware",
+          "bits": null,
+          "black_level": 0.0,
+          "gain_r": 1.6,
+          "gain_b": 1.4,
+          "gray_bits": 8
+        }
+      },
+      "roi": null,
+      "fixture": null
+    },
+    {
+      "type": "tool",
+      "name": "dinh_vi",
+      "tool": {
+        "tool": "PatternMatch",
+        "params": {
+          "min_score": 0.8,
+          "max_results": 1,
+          "min_distance": null,
+          "subpixel": "quad2d",
+          "expected_count": null,
+          "angle_min": -180.0,
+          "angle_max": 180.0,
+          "levels": null,
+          "smooth_sigma": 1.0
+        },
+        "state": {
+          "template": "iVBORw0KGgoAAAANSUhEUgAAAC0AAAA1CAAAAADw9D2wAAAFSklEQVRIDR3Ba5NU5RmF4XU/7949KCDTcxAlShAcZsDy/1dFukfzD/IF5oRlDpXEdE8DlWiK6f2uFcx18aJFrbvKMGU2VXohqcOwLZeC5MEChx+60mQF7MIICSy5QtmooRic4nu7YclNBiZllBTRexXqaOglOVGJZevCRBJKKWAhObREpqRYrabWxXdqgh4cUEJJ5UlAaJpS0NMgEpyaJk++uZkshGm4qyQUCNaw02ZIyCxxte10c71511woEVaB09SVjNvb9/duDUYRL0rE+vfVPzbbYFXlg6G6fhOqav67r24PUgIvKLkPmz/99W8fTbiqSyIpdTUlbu+ffPFsPvY0hSUWzvXlxXr8tbfQ1INoSSopweePjg4GRYRTgtleX73ctBtJkK4hIipLtPT7X5/s0yyF04iw3ZyfvY0dKkQll0J1NXvY/fbreYnmsLBH0tdnV2sZDwqhpCgZsq2q/3751bPdQR8UC5Kmvrq4WmmqfDTMhqicKsVubcrO3udf3RlIVVhAb5quLy43k4uPD3dv9xYVkQ3Va7pzcHAbhQ+WKdy1uXj5xsCdxw/2hkqgB0GVMxvarQgMp05z2745u/hZwPyb3z/8dQBrUA81eagk4IbFDw5SX59frSzp4OTJQQFRychpootSIoWlJJL1+eU6U7W9kyeHLaFKSQTIRkKd6iwzpKe/PX+9mkibHx0fkGGcegVaD6ZtUaUXjT86Cjebq/PNJLT/zcOHN82SEmlEsksWravCKZMIq8uzjYN2H386nzWpV7nt7MySUPQKbgoLpVxZnV+uI+nW/nzuCt4Ovrt3/1a5SHWUUoqlkgzb68uzjaIM42zEIDzc/+zR3dEiqGQRsWCQ+/Tm/PK6K6khUo+o9p/HT453q3WPnYgg8d2otJusri7XVpSAhBSG3Wcn90ZZJEhEEwswyc+vL1bEldLU5JJh7+jbe7MQF4qrl1gaipvV1cU6Rkpa9H/j/Oj5blGSughlcSqRuln9eLZxlFayi17S+y8fPZ+3wXSmGhT1YqE0y+vXL68V+q2aDTQ6Rdt/8PCTsXpcoeFELGuqtO31xfmK7VC354d3zIRU/ZP9/dnIlDGSakqZRUVou758/TP2eO/Rg/3mKkdjq52dtG6lSjJlltWb09+eXa4iD/vPH33xywyX0yIU2naQ6CmpeDFMJfW3r15u0np99vjZfJb01itglcvNRCl6WKBKz+rq1UaKDo9P9sbJg1xKRFkleaIgYqGim3+9Pt9Mrtp9fnyAFJcoGRKiBFGBRcm9TW/OzzZ0DXvHxwcE1XaojquSDJPDBy6WOLDdXLx6q0ifPj3a3ZFckUQXhOqICJlTpUP98/J804MOj4/vftyjBr00qU3VsEJzHJZSXLo+P1uHsPfs5N4sUuGqm9Bu0iqg34QFJdtvX12uI7H37Ol8ZxrsihJUjlspzRHwhzFC282rH9dO0/7To8NmEKFDL7e4KRGpzlJE8friaiW3HB6dHKQku5oVRCdAF1JYFOnW5vL82lI7OH46HxOnqeyMHQtTbVJUfNdI2L57+dOfP3b79cvHx3sjXaTUA4guFFpM8WKQRX/3l7+vJzMePPhiDi46opKoumrITasoLIVJflm9+4Wp+ZO9+V19EM/6NEtSSXPhgGGposvT+/ddhYfZ8JGCLFRKQKZXxRq3xSLU0J0oQsIqeqtti0BykFSqbjCnCjJKSZGCupqIrBK1HePeCLEI30+tC0klVweSFJFoUwKqOKTaJML3llBXS1SByGKYKPS+EaDLEkgWP6iL6IOg0NSjUqlbqAJGIq5M8D+H4r+vej8pFgAAAABJRU5ErkJggg=="
+        }
+      },
+      "roi": null,
+      "fixture": null
+    },
+    {
+      "type": "fixture",
+      "name": "fx_mau",
+      "sources": [
+        "dinh_vi"
+      ],
+      "train_pose": {
+        "tx": 189.99988557015448,
+        "ty": 170.00078821492198,
+        "angle_deg": 0.0026343113945586083,
+        "scale": 1.0
+      }
+    },
+    {
+      "type": "tool",
+      "name": "lo_trai",
+      "tool": {
+        "tool": "CircleFinder",
+        "params": {
+          "n_calipers": 24,
+          "scan": "outward",
+          "r_comp": "arc_blur",
+          "caliper_width": 5.0,
+          "polarity": "dark_to_light",
+          "edge_pick": "strongest",
+          "outliers": "ransac",
+          "inlier_tol": 1.0,
+          "filter_sigma": 1.0,
+          "contrast_threshold": 10.0,
+          "subpixel": "gauss",
+          "min_points": 5,
+          "ransac_iterations": 100,
+          "seed": 0
+        }
+      },
+      "roi": {
+        "type": "AnnulusROI",
+        "cx": 200.0,
+        "cy": 300.0,
+        "r_inner": 12.0,
+        "r_outer": 34.0,
+        "start_deg": 0.0,
+        "span_deg": 360.0
+      },
+      "fixture": "fx_mau"
+    },
+    {
+      "type": "tool",
+      "name": "lo_phai",
+      "tool": {
+        "tool": "CircleFinder",
+        "params": {
+          "n_calipers": 24,
+          "scan": "outward",
+          "r_comp": "arc_blur",
+          "caliper_width": 5.0,
+          "polarity": "dark_to_light",
+          "edge_pick": "strongest",
+          "outliers": "ransac",
+          "inlier_tol": 1.0,
+          "filter_sigma": 1.0,
+          "contrast_threshold": 10.0,
+          "subpixel": "gauss",
+          "min_points": 5,
+          "ransac_iterations": 100,
+          "seed": 0
+        }
+      },
+      "roi": {
+        "type": "AnnulusROI",
+        "cx": 440.0,
+        "cy": 300.0,
+        "r_inner": 12.0,
+        "r_outer": 34.0,
+        "start_deg": 0.0,
+        "span_deg": 360.0
+      },
+      "fixture": "fx_mau"
+    },
+    {
+      "type": "fixture",
+      "name": "fx_2lo",
+      "sources": [
+        "lo_trai",
+        "lo_phai"
+      ],
+      "train_pose": {
+        "tx": 199.99641751344677,
+        "ty": 299.99350055441107,
+        "angle_deg": 0.002238562983194239,
+        "scale": 1.0
+      }
+    },
+    {
+      "type": "tool",
+      "name": "be_rong_ranh",
+      "tool": {
+        "tool": "Caliper",
+        "params": {
+          "mode": "pair",
+          "direction": "x",
+          "polarity": "light_to_dark",
+          "filter_sigma": 1.0,
+          "contrast_threshold": 10.0,
+          "subpixel": "gauss",
+          "max_edges": null,
+          "expected_width": null
+        }
+      },
+      "roi": {
+        "type": "RotatedRectROI",
+        "cx": 360.0,
+        "cy": 185.0,
+        "width": 60.0,
+        "height": 30.0,
+        "angle_deg": 0.0
+      },
+      "fixture": "fx_2lo"
+    },
+    {
+      "type": "tool",
+      "name": "canh_tren",
+      "tool": {
+        "tool": "LineFinder",
+        "params": {
+          "n_calipers": 10,
+          "caliper_width": 5.0,
+          "polarity": "dark_to_light",
+          "edge_pick": "strongest",
+          "outliers": "ransac",
+          "inlier_tol": 0.5,
+          "filter_sigma": 1.0,
+          "contrast_threshold": 10.0,
+          "subpixel": "gauss",
+          "min_points": 3,
+          "ransac_iterations": 100,
+          "seed": 0
+        }
+      },
+      "roi": {
+        "type": "RotatedRectROI",
+        "cx": 320.0,
+        "cy": 120.0,
+        "width": 40.0,
+        "height": 200.0,
+        "angle_deg": 90.0
+      },
+      "fixture": "fx_2lo"
+    },
+    {
+      "type": "tool",
+      "name": "vet_ban",
+      "tool": {
+        "tool": "Blob",
+        "params": {
+          "polarity": "dark",
+          "threshold_mode": "fixed",
+          "threshold": 160.0,
+          "softness": 0.0,
+          "connectivity": 8,
+          "min_area": 8.0,
+          "max_area": null,
+          "exclude_border": false,
+          "sort_by": "area",
+          "max_blobs": null,
+          "expected_count": 0
+        }
+      },
+      "roi": {
+        "type": "RotatedRectROI",
+        "cx": 320.0,
+        "cy": 295.0,
+        "width": 160.0,
+        "height": 90.0,
+        "angle_deg": 0.0
+      },
+      "fixture": "fx_2lo"
+    },
+    {
+      "type": "gauge",
+      "name": "g_rong_ranh",
+      "tool": {
+        "tool": "Gauge",
+        "params": {
+          "mode": "value",
+          "nominal": 24.0,
+          "tol_minus": 0.1,
+          "tol_plus": 0.1,
+          "unit": "px"
+        }
+      },
+      "sources": [
+        "be_rong_ranh"
+      ],
+      "field": "width"
+    },
+    {
+      "type": "gauge",
+      "name": "g_r_trai",
+      "tool": {
+        "tool": "Gauge",
+        "params": {
+          "mode": "value",
+          "nominal": 22.0,
+          "tol_minus": 0.2,
+          "tol_plus": 0.2,
+          "unit": "px"
+        }
+      },
+      "sources": [
+        "lo_trai"
+      ],
+      "field": "r"
+    },
+    {
+      "type": "gauge",
+      "name": "g_r_phai",
+      "tool": {
+        "tool": "Gauge",
+        "params": {
+          "mode": "value",
+          "nominal": 22.0,
+          "tol_minus": 0.2,
+          "tol_plus": 0.2,
+          "unit": "px"
+        }
+      },
+      "sources": [
+        "lo_phai"
+      ],
+      "field": "r"
+    },
+    {
+      "type": "gauge",
+      "name": "g_kc_2lo",
+      "tool": {
+        "tool": "Gauge",
+        "params": {
+          "mode": "distance",
+          "nominal": 240.0,
+          "tol_minus": 0.15,
+          "tol_plus": 0.15,
+          "unit": "px"
+        }
+      },
+      "sources": [
+        "lo_trai",
+        "lo_phai"
+      ],
+      "field": null
+    },
+    {
+      "type": "gauge",
+      "name": "g_lo_trai_canh",
+      "tool": {
+        "tool": "Gauge",
+        "params": {
+          "mode": "point_line",
+          "nominal": 180.0,
+          "tol_minus": 0.15,
+          "tol_plus": 0.15,
+          "unit": "px"
+        }
+      },
+      "sources": [
+        "lo_trai",
+        "canh_tren"
+      ],
+      "field": null
+    },
+    {
+      "type": "gauge",
+      "name": "g_lo_phai_canh",
+      "tool": {
+        "tool": "Gauge",
+        "params": {
+          "mode": "point_line",
+          "nominal": 180.0,
+          "tol_minus": 0.15,
+          "tol_plus": 0.15,
+          "unit": "px"
+        }
+      },
+      "sources": [
+        "lo_phai",
+        "canh_tren"
+      ],
+      "field": null
+    },
+    {
+      "type": "gauge",
+      "name": "g_song_song",
+      "tool": {
+        "tool": "Gauge",
+        "params": {
+          "mode": "angle",
+          "nominal": 0.0,
+          "tol_minus": 0.1,
+          "tol_plus": 0.1,
+          "unit": "px"
+        }
+      },
+      "sources": [
+        "canh_tren",
+        "fx_2lo"
+      ],
+      "field": null
+    }
+  ],
+  "image": "samples/bayer/train.png"
+}

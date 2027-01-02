@@ -19,6 +19,7 @@ from ..tools.circle_line_fit import CircleFinderTool, LineFinderTool
 from ..tools.code_reader import CodeReaderTool
 from ..tools.gauge import TEXT_UNIT, GaugeTool, value_mm
 from ..tools.geometry import CreateCircleTool, CreateLineTool, IntersectLineLineTool
+from ..tools.image_convert import ImageConvertTool
 from ..tools.histogram import HistogramTool
 from ..tools.mtf_sfr import MtfSfrTool
 from ..tools.ocr import OcrTool
@@ -397,5 +398,18 @@ GEOMETRY: dict[str, ToolSpec] = {s.name: s for s in (
     ToolSpec(IntersectLineLineTool, (), _intersect_table,
              lambda r: f"({r['x']:.2f}, {r['y']:.2f})   ·   góc = {r['angle_deg']:.3f}°" if r.success else "", "Giao điểm và góc của hai đường."))}
 
+# --- ImageConvert (buổi 26): đổi cả ảnh, không có ROI, sửa bằng cửa sổ riêng (convert_dialog.py) ---
+
+def _convert_table(r: ToolResult):
+    v = r.values
+    names = (("mean_r", "trung bình đỏ", ""), ("mean_g", "trung bình lục", ""), ("mean_b", "trung bình lam", ""),
+             ("green_mismatch", "hai nửa lục lệch", " %"), ("clipped_pct", "pixel bão hòa", " %"))
+    return ["đại lượng", "giá trị"], [[text, f"{v[k]:.2f}{unit}"] for k, text, unit in names if k in v]
+
+
+IMAGE_CONVERT = ToolSpec(ImageConvertTool, (), _convert_table,
+                         lambda r: "" if not r.success else f"ảnh {8 if r.image.dtype == 'uint8' else 16} bit   ·   bão hòa {r['clipped_pct']:.2f} %",
+                         "Đổi ảnh Bayer sang ảnh xám hoặc ngược lại.")
+
 # Tra cách trình bày theo tên Tool cho khung Pipeline: mọi Tool + các Tool chỉ có trong Pipeline
-PIPELINE_SPECS: dict[str, ToolSpec] = {**TOOLS, GAUGE.name: GAUGE, **GEOMETRY}
+PIPELINE_SPECS: dict[str, ToolSpec] = {**TOOLS, GAUGE.name: GAUGE, IMAGE_CONVERT.name: IMAGE_CONVERT, **GEOMETRY}

@@ -790,15 +790,16 @@ class JobTree(QTreeWidget):
         if it is not None and self._pipeline is not None and it.data(0, NODE).kind in STEP_KINDS:
             node, term = it.data(0, NODE), it.data(0, TERM)
             if term is None:
+                converter = node.kind == "tool" and self._pipeline.step(node.key).tool.changes_image
                 if node.kind == "tool":
-                    menu.addAction("Sửa tham số và ROI…", lambda: self.edit_requested.emit(node.key))
+                    menu.addAction("Sửa cách đổi ảnh…" if converter else "Sửa tham số và ROI…", lambda: self.edit_requested.emit(node.key))
                     menu.addAction("Cho tham số nhận số đo…", lambda: self.param_requested.emit("", "", node.key, ""))
                 if node.kind == "geometry":
                     menu.addAction("Sửa cách dựng…", lambda: self.edit_requested.emit(node.key))
                     if linkable_params(self._pipeline.step(node.key).tool):
                         menu.addAction("Cho tham số nhận số đo…", lambda: self.param_requested.emit("", "", node.key, ""))
                     menu.addSeparator()
-                if node.kind in ("tool", "script"):
+                if node.kind in ("tool", "script") and not converter:
                     menu.addAction("Viết code…", lambda: self.code_requested.emit(node.key))
                     menu.addSeparator()
                 menu.addAction("Đổi tên…\tF2", lambda: self.rename_requested.emit(node.key))
