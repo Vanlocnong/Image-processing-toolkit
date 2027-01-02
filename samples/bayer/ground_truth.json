@@ -1,0 +1,49 @@
+{
+  "train": {
+    "pose": [
+      320.0,
+      240.0,
+      0.0
+    ],
+    "verdict": "ĐẠT",
+    "description": "ảnh train"
+  },
+  "lech_2_xoay_nho": {
+    "pose": [
+      311.8,
+      252.4,
+      6.5
+    ],
+    "verdict": "ĐẠT",
+    "description": "dời + xoay 6.5°"
+  },
+  "lech_4_xoay_lon": {
+    "pose": [
+      318.6,
+      243.2,
+      38.0
+    ],
+    "verdict": "ĐẠT",
+    "description": "xoay 38°"
+  },
+  "loi_ranh_27": {
+    "pose": [
+      337.5,
+      233.0,
+      9.0
+    ],
+    "verdict": "KHÔNG ĐẠT",
+    "description": "rãnh rộng 27 px thay vì 24",
+    "slot_width": 27.0
+  },
+  "loi_mat_dau_F": {
+    "pose": [
+      329.0,
+      241.5,
+      20.0
+    ],
+    "verdict": "LỖI",
+    "description": "thiếu dấu định vị F",
+    "mark": false
+  }
+}

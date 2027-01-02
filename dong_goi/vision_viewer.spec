@@ -18,6 +18,7 @@ datas = [
     (str(ROOT / "samples/calib"), "samples/calib"),
     (str(ROOT / "samples/anh_sang"), "samples/anh_sang"),
     (str(ROOT / "samples/ma_va_chu"), "samples/ma_va_chu"),
+    (str(ROOT / "samples/bayer"), "samples/bayer"),
     (str(ROOT / "docs/tam_mau_a4.pdf"), "docs"),
     (str(ROOT / "vision_toolkit/jobs/*.json"), "vision_toolkit/jobs"),
     (str(ICON), "vision_toolkit/gui"),

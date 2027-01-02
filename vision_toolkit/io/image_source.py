@@ -19,7 +19,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-IMAGE_EXTS = {".png", ".bmp", ".tif", ".tiff", ".jpg", ".jpeg"}
+from .raw_file import RAW_EXTS, is_raw, load_raw_gray
+
+IMAGE_EXTS = {".png", ".bmp", ".tif", ".tiff", ".jpg", ".jpeg"} | RAW_EXTS
 
 
 @dataclass
@@ -30,6 +32,7 @@ class Frame:
     image: np.ndarray | None = None
     path: Path | None = None
     error: str = ""
+    from_raw: bool = False                # file RAW: ảnh đã được đổi sang xám theo cấu hình đi kèm (buổi 26)
 
 
 class ImageSource(ABC):
@@ -79,7 +82,7 @@ class FolderSource(ImageSource):
     def __iter__(self) -> Iterator[Frame]:
         for f in self.files:
             try:
-                yield Frame(f.name, load_gray(f), f)
+                yield Frame(f.name, load_gray(f), f, from_raw=is_raw(f))
             except (OSError, ValueError, TypeError, cv2.error) as exc:
                 yield Frame(f.name, None, f, f"Không đọc được ảnh: {exc}")
 
@@ -92,6 +95,8 @@ def load_gray(path: str | Path) -> np.ndarray:
     Cách an toàn: NumPy đọc bytes của file (Python lo phần Unicode), rồi cv2.imdecode giải mã.
 
     File không tồn tại (hoặc là thư mục): FileNotFoundError. File hỏng / không phải ảnh: ValueError.
+    File .raw (buổi 26) được đổi sang xám theo file cấu hình .json đi kèm (io/raw_file.py), 8 bit trừ khi cấu hình ghi gray_bits = 16.
+    Ảnh Bayer cất trong PNG / TIFF / BMP thì trả về nguyên như vậy: không có gì trong file nói rằng nó là Bayer.
     Ảnh màu được đổi sang xám (cv2 dùng Y = 0.299R + 0.587G + 0.114B). Kênh alpha bị bỏ.
     """
     path = Path(path)
@@ -99,6 +104,8 @@ def load_gray(path: str | Path) -> np.ndarray:
         # Tự báo bằng tiếng Việt, kèm đường dẫn tuyệt đối: lỗi hay gặp là chạy lệnh từ sai thư mục
         # nên đường dẫn tương đối trỏ đi chỗ khác.
         raise FileNotFoundError(f"Không tìm thấy file ảnh: {path} (đường dẫn đầy đủ: {path.resolve()})")
+    if is_raw(path):
+        return load_raw_gray(path)
     data = np.fromfile(str(path), dtype=np.uint8)
     img = cv2.imdecode(data, cv2.IMREAD_UNCHANGED)
     if img is None:

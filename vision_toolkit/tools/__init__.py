@@ -8,3 +8,4 @@ from .mtf_sfr import MtfSfrTool
 from .code_reader import CodeReaderTool
 from .ocr import OcrTool
 from .geometry import CreateCircleTool, CreateLineTool, IntersectLineLineTool
+from .image_convert import ImageConvertTool

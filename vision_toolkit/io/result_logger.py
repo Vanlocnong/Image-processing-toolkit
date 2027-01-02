@@ -197,7 +197,7 @@ class ResultLogger:
         """Tên có số thứ tự: a.png và a.bmp trong cùng thư mục không đè lên nhau."""
         d = self.folder / "overlay"
         d.mkdir(exist_ok=True)
-        ok, buf = cv2.imencode(".png", draw_graphics(image, item.result.graphics()))
+        ok, buf = cv2.imencode(".png", draw_graphics(image if item.result.image is None else item.result.image, item.result.graphics()))
         if not ok:
             raise OSError(f"Không mã hóa được overlay của {item.name}")
         (d / f"{item.index:04d}_{Path(item.name).stem}.png").write_bytes(buf.tobytes())   # đường dẫn có dấu vẫn ghi được

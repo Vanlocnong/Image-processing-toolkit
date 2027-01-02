@@ -40,6 +40,8 @@ mở nhưng luôn lưu theo ảnh train. Trong lúc sửa, job không đổi cho
 Code trong job (buổi 23): tab Code cạnh tab Tool (code_panel.py), dùng chung một lần sửa với StepEdit: Áp dụng thì tham số, ROI và code cùng vào job. Bước
 Script chỉ có code. Mở file có code lạ thì hỏi trước khi cho chạy (code_trust.py).
 Đọc mã và đọc chữ (buổi 24): CodeReader dùng bảng như tool khác; Ocr có thêm khung "Bộ chữ" (font_box.py) để dạy ký tự từ ROI.
+Ảnh Bayer / RAW (buổi 26): File ▸ Chuyển đổi ảnh… (convert_dialog.py). Job có bước ImageConvert thì khung ảnh hiện ảnh ĐÃ ĐỔI, và tool ở bảng điều khiển
+cũng chạy trên ảnh đang hiện: self.image là ảnh vào của job, self.view.image là ảnh đang nhìn và đang đo.
 Mở file job (buổi 15): menu nào cũng đi qua open_job_file, tự nhận ra file là Tool + ROI hay Pipeline.
 """
 from __future__ import annotations
@@ -57,12 +59,13 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDia
                                QDoubleSpinBox, QFileDialog,
                                QFormLayout, QGridLayout, QGroupBox, QHeaderView, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow,
                                QMenu, QMessageBox,
-                               QPushButton, QScrollArea, QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
+                               QPushButton, QScrollArea, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
 from ..calibration.pixel_to_mm import Calibration, CalibrationError
 from ..calibration.target import target_graphics
 from ..core.tool import Graphic, ToolResult
 from ..io.image_source import list_images, load_gray
+from ..io.raw_file import find_config, is_raw, load_config
 from ..io.calibration_file import load_calibration, save_calibration
 from ..io.job_file import CALIBRATION, PIPELINE, job_kind
 from ..io.job_config import Job, RunConfig, changed_parts, load_job, save_job
@@ -72,6 +75,7 @@ from ..core.links import ParamLink
 from ..core.pipeline import DAT, LOI, UNWIRED, FixtureStep, GaugeStep, GeometryStep, Pipeline, PipelineResult, ScriptStep, ToolStep, script_inputs
 from ..core.script import AFTER_RUN, RUN, Script, ScriptError, ScriptRun, run_step_script, run_tool_script
 from ..core.transform import Transform2D
+from ..tools.image_convert import TO_BAYER, TO_GRAY, ImageConvertTool
 from ..tools.pattern_match import train_template
 from .. import __version__
 from . import app_paths, code_trust, crash_log
@@ -79,6 +83,7 @@ from . import roi_edit as re_
 from .batch_dialog import BatchDialog
 from .calibration_dialog import CalibrationDialog
 from .font_box import FontBox
+from .convert_dialog import ConvertDialog
 from .code_panel import AllowCodeDialog, CodePanel, readable
 from .image_view import LABEL_MODES, ImageView
 from .job_tree import JobTree
@@ -86,7 +91,7 @@ from .geometry_dialog import GEOMETRY_MODES, GeometryDialog
 from .link_dialog import ParamLinkDialog
 from .qt_image import gray_to_qimage
 from .profile_plot import ProfilePlot
-from ..core.params import Param
+from .param_form import ParamForm
 from .tool_registry import GAUGE, GEOMETRY, PIPELINE_SPECS, TOOLS, ToolSpec, mm_text
 
 ROOT_DIR = app_paths.resource_root()                  # mã nguồn: thư mục dự án; bản .exe: thư mục _internal
@@ -95,84 +100,17 @@ PLATE_DIR = ROOT_DIR / "samples" / "plate"          # ảnh tấm chi tiết cho
 LIGHT_DIR = ROOT_DIR / "samples" / "anh_sang"       # cùng tấm đó, đèn mạnh yếu khác nhau (buổi 22)
 SFR_DIR = ROOT_DIR / "samples" / "sfr"              # chart cạnh nghiêng cho MTF/SFR (buổi 17)
 CALIB_DIR = ROOT_DIR / "samples" / "calib"          # tấm mẫu + chi tiết đo bằng mm (buổi 18)
+BAYER_DIR = ROOT_DIR / "samples" / "bayer"          # ảnh Bayer và RAW giả lập (buổi 26)
 LABEL_DIR = ROOT_DIR / "samples" / "ma_va_chu"      # nhãn có mã và số sê-ri in (buổi 24)
 CALIB_FILTER = "Hiệu chuẩn (*.json);;Tất cả (*)"
 TOOL_FILTER = "Tool + ROI (*.json);;Tất cả (*)"
 PIPELINE_FILTER = "Pipeline (*.json);;Tất cả (*)"
-IMAGE_FILTER = "Ảnh (*.png *.bmp *.tif *.tiff *.jpg *.jpeg);;Tất cả (*)"
+IMAGE_FILTER = "Ảnh (*.png *.bmp *.tif *.tiff *.jpg *.jpeg *.raw);;Tất cả (*)"
 GAUGE_MODES = (("value", "Một số đo có sẵn (bề rộng, bán kính…)"), ("distance", "Khoảng cách hai điểm"),
                ("point_line", "Khoảng cách từ điểm tới đường"), ("angle", "Góc giữa hai đường"),
                ("text", "So hai chuỗi (mã và chữ in có giống nhau không)"))
 NEW_JOB = "job_moi"
 ROI_LABELS = {re_.RECT: "Rect (thẳng trục)", re_.ROTATED: "RotatedRect (xoay)", re_.ANNULUS: "Annulus (vành khuyên)"}
-
-
-class ParamForm(QWidget):
-    """Form tự dựng từ danh sách Param: không viết tay ô nhập cho từng Tool."""
-
-    def __init__(self, params: list[Param], on_change, parent=None):
-        super().__init__(parent)
-        self.params = params
-        self.widgets = {}
-        form = QFormLayout(self)
-        form.setContentsMargins(0, 0, 0, 0)
-        for p in params:
-            if p.kind == "choice":
-                w = QComboBox()
-                w.addItems([str(c) for c in p.choices])
-                w.setCurrentText(str(p.default))
-                w.currentTextChanged.connect(on_change)
-            elif p.kind == "bool":
-                w = QCheckBox()
-                w.setChecked(bool(p.default))
-                w.toggled.connect(on_change)
-            elif p.kind == "text":
-                w = QLineEdit(p.default)
-                w.setPlaceholderText("Không kiểm tra")
-                w.textChanged.connect(on_change)
-            else:
-                w = QDoubleSpinBox() if p.kind == "float" else QSpinBox()
-                if p.kind == "float":
-                    w.setDecimals(p.decimals)
-                w.setRange(p.minimum, p.maximum)
-                w.setSingleStep(p.step)
-                if p.optional:
-                    w.setSpecialValueText(p.none_text)   # hiện chữ này khi giá trị = minimum
-                w.setValue(p.minimum if p.default is None else p.default)
-                w.valueChanged.connect(on_change)
-            w.setToolTip(p.tooltip)
-            w.setObjectName(p.name)
-            form.addRow(p.label, w)
-            self.widgets[p.name] = w
-
-    def values(self) -> dict:
-        out = {}
-        for p in self.params:
-            w = self.widgets[p.name]
-            if p.kind == "choice":
-                out[p.name] = w.currentText()
-                continue
-            if p.kind == "bool":
-                out[p.name] = w.isChecked()
-                continue
-            if p.kind == "text":
-                out[p.name] = w.text()
-                continue
-            v = w.value()
-            out[p.name] = None if p.optional and v == p.minimum else v
-        return out
-
-    def set_value(self, name: str, value):
-        p = next(q for q in self.params if q.name == name)
-        w = self.widgets[name]
-        if p.kind == "choice":
-            w.setCurrentText(str(value))
-        elif p.kind == "bool":
-            w.setChecked(bool(value))
-        elif p.kind == "text":
-            w.setText(value)
-        else:
-            w.setValue(p.minimum if value is None else value)
 
 
 class RoiEditor(QGroupBox):
@@ -642,12 +580,18 @@ class MainWindow(QMainWindow):
                     pm = sm.addMenu(title)
                     for f in [*sorted(folder.glob("*.png")), *sorted(folder.glob("bang_chu/*.png"))]:
                         pm.addAction(f.name, lambda f=f: self.open_image(f))
+            if BAYER_DIR.is_dir():
+                pm = sm.addMenu("Ảnh Bayer và RAW (buổi 26)")
+                for f in [*sorted(BAYER_DIR.glob("*.png")), *sorted(BAYER_DIR.glob("kieu/*.png")), *sorted(BAYER_DIR.glob("raw/*.raw"))]:
+                    pm.addAction(f.name, lambda f=f: self.open_image(f))
             if CALIB_DIR.is_dir():
                 pm = sm.addMenu("Tấm mẫu và chi tiết đo mm (buổi 18)")
                 for f in [*sorted(CALIB_DIR.glob("*.png")), *sorted((CALIB_DIR / "vat").glob("*.png"))]:
                     pm.addAction(f.name, lambda f=f: self.open_image(f))
         self._action(m, "Ảnh kế tiếp trong thư mục", "PgDown", lambda: self.step_image(+1))
         self._action(m, "Ảnh trước trong thư mục", "PgUp", lambda: self.step_image(-1))
+        m.addSeparator()
+        self._action(m, "Chuyển đổi ảnh Bayer / RAW…", "Ctrl+I", self.open_convert_dialog)
         m.addSeparator()
         self._action(m, "Lưu Tool + ROI…", QKeySequence.StandardKey.Save, self.save_tool_dialog)
         self._action(m, "Mở Tool + ROI…", "Ctrl+Shift+O", self.load_tool_dialog)
@@ -753,6 +697,10 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Không mở được ảnh: {exc}")
             return False
         self.set_image(img, Path(path))
+        if is_raw(path):
+            side = find_config(path)
+            c = load_config(side)
+            self.statusBar().showMessage(f"{Path(path).name}: RAW {c.describe()} → xám {c.gray_bits} bit, cấu hình {side.name}")
         return True
 
     def set_image(self, image: np.ndarray, path: Path | None = None):
@@ -771,6 +719,19 @@ class MainWindow(QMainWindow):
             self.run_pipeline()
         elif self.view.roi is not None and self.auto_run.isChecked():
             self.run_tool()
+
+    def _show(self, image: np.ndarray):
+        """Đổi ảnh đang hiện (không phải ảnh vào của job)."""
+        if image is not self.view.image:
+            self.view.set_image(image, keep_view=True)
+
+    def open_convert_dialog(self) -> ConvertDialog:
+        """Cửa sổ riêng, không chặn viewer: lưu xong một ảnh có thể quay lại đổi ảnh khác."""
+        self.convert_dialog = dlg = ConvertDialog(self.image, self.path, self)
+        dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dlg.open_requested.connect(self.set_image)
+        dlg.show()
+        return dlg
 
     def step_image(self, delta: int) -> bool:
         """Mở ảnh kế tiếp (delta = +1) / trước (−1) trong cùng thư mục, cùng thứ tự với khi chạy cả thư mục, quay vòng."""
@@ -817,7 +778,7 @@ class MainWindow(QMainWindow):
         if self.image is None:
             self.statusBar().showMessage("Mở ảnh chụp tấm mẫu trước")
             return False
-        dlg = CalibrationDialog(self.image, app_paths.image_ref(self.path) or "", self)
+        dlg = CalibrationDialog(self.view.image, app_paths.image_ref(self.path) or "", self)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return False
         self.apply_calibration_dialog(dlg)
@@ -972,7 +933,7 @@ class MainWindow(QMainWindow):
         tool = self._build_tool()
         if tool is None:
             return None
-        result = tool.run(self.image, roi.to_roi() if roi else None)
+        result = tool.run(self.view.image, roi.to_roi() if roi else None)
         self.show_result(result)
         return result
 
@@ -1092,9 +1053,9 @@ class MainWindow(QMainWindow):
         if tool is None:
             return False
         try:
-            font = tool.teach(self.image, self.view.roi.to_roi(), text)
+            font = tool.teach(self.view.image, self.view.roi.to_roi(), text)
         except (ValueError, TypeError) as exc:
-            result = tool.run(self.image, self.view.roi.to_roi())      # giữ các khung ký tự trên ảnh: đó là thứ cần nhìn để sửa
+            result = tool.run(self.view.image, self.view.roi.to_roi())      # giữ các khung ký tự trên ảnh: đó là thứ cần nhìn để sửa
             self.show_result(result)
             self.font_box.show_problem(str(exc))
             return False
@@ -1136,7 +1097,7 @@ class MainWindow(QMainWindow):
             return False
         core_roi = roi.to_roi()
         try:
-            self.template = train_template(self.image, core_roi)
+            self.template = train_template(self.view.image, core_roi)
         except ValueError as exc:
             self._show_error(str(exc))
             return False
@@ -1456,6 +1417,8 @@ class MainWindow(QMainWindow):
         self.pipe_verdict.setStyleSheet("font-size: 16px; font-weight: bold")
         self.pipe_table.setRowCount(0)
         self.pipe_tree.show_job(None, None)
+        if self.image is not None:
+            self._show(self.image)
         self.view.set_graphics([])
 
     def run_pipeline(self) -> PipelineResult | None:
@@ -1470,7 +1433,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Job chưa có bước nào: bấm Thêm bước")
             return None
         self.result_image = self.image
-        res = self.pipeline.run(self.image, partial=True)      # job dựng dở vẫn chạy: chỗ chưa nối báo LỖI riêng chỗ đó
+        res = self.pipeline.run(self.image, partial=True, from_raw=is_raw(self.path))      # job dựng dở vẫn chạy: chỗ chưa nối báo LỖI riêng chỗ đó
         self.pipeline_result = res
         self._fill_pipeline_table(res)
         self._draw_pipeline()
@@ -1497,7 +1460,7 @@ class MainWindow(QMainWindow):
         return True
 
     def _train_here(self):
-        self.pipeline.train(self.image)
+        self.pipeline.train(self.image, is_raw(self.path))
         self.pipeline_train_image = Path(self.path) if self.path else None
 
     def _train_hint(self) -> str:
@@ -1520,6 +1483,9 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         menu.addAction("Fixture từ một tư thế (mẫu tìm được)", lambda: self.add_fixture_step(1))
         menu.addAction("Fixture từ hai điểm (hai lỗ)", lambda: self.add_fixture_step(2))
+        menu.addSeparator()
+        for direction, text in ((TO_GRAY, "ảnh Bayer → ảnh xám"), (TO_BAYER, "ảnh xám → ảnh Bayer")):
+            menu.addAction(f"ImageConvert: {text}…", lambda d=direction: self.add_convert_dialog(d))
         menu.addSeparator()
         build = menu.addMenu("Dựng hình (đường, vòng tròn, giao điểm)")
         for tool_name, modes in GEOMETRY_MODES.items():
@@ -1575,6 +1541,8 @@ class MainWindow(QMainWindow):
         if self.run_pipeline() is None:
             self.pipeline_result = None
             self._fill_pipeline_table(None)
+            if self.image is not None:
+                self._show(self.image)
             self.view.set_graphics([])
             self.pipe_verdict.setText("—")
             self.pipe_verdict.setStyleSheet("font-size: 16px; font-weight: bold")
@@ -1668,8 +1636,7 @@ class MainWindow(QMainWindow):
         index = self._insert_index(fixture)
 
         def change():
-            if self.pipeline_train_image is None and not self.pipeline.steps and self.path is not None:
-                self.pipeline_train_image = Path(self.path)          # job mới: ảnh đầu tiên vẽ ROI là ảnh train
+            self._first_image_is_train()
             roi = self.view.roi.to_roi() if self.view.roi is not None else None
             job_edit.insert_step(self.pipeline, ToolStep(name.strip(), tool, self._roi_on_train(tool, roi, fixture), fixture), index)
         if not self._edit(f"thêm {name.strip()}", change, name.strip(), box=True):
@@ -1682,12 +1649,58 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(text)
         return True
 
+    def _first_image_is_train(self):
+        """Job mới: ảnh đầu tiên vẽ ROI là ảnh train. Bước đổi ảnh chưa đo gì nên không tính là bước đầu tiên."""
+        if self.pipeline_train_image is None and self.path is not None and not any(
+                not isinstance(s, ToolStep) or not s.tool.changes_image for s in self.pipeline.steps):
+            self.pipeline_train_image = Path(self.path)
+
+    def add_convert_dialog(self, direction: str = TO_GRAY) -> bool:
+        if self.pipeline is None and not self.new_job():
+            return False
+        if self._edit_in_the_way():
+            return False
+        dlg = ConvertDialog(self.image, self.path, self, ImageConvertTool(direction=direction))
+        return dlg.exec() == QDialog.DialogCode.Accepted and self.add_convert_step(**dlg.form.values())
+
+    def add_convert_step(self, **params) -> bool:
+        """Đặt ở ĐẦU job: mọi tool phía dưới nhận ảnh đã đổi. Cần chỗ khác thì kéo xuống sau."""
+        if self.pipeline is None and not self.new_job():
+            return False
+        name = job_edit.free_name(self.pipeline, "doi_anh")
+
+        def change():
+            job_edit.insert_step(self.pipeline, ToolStep(name, ImageConvertTool(**params)), 0)
+            self._first_image_is_train()
+            return "Mọi tool phía dưới nhận ảnh đã đổi"
+        return self._edit(f"thêm {name}", change, name, box=True)
+
+    def edit_convert_dialog(self, name: str) -> bool:
+        if self._edit_in_the_way():
+            return False
+        step = self.pipeline.step(name)
+        if self.image is not None and (self.result_image is not self.image or self.pipeline_result is None):
+            self.run_pipeline()
+        st = self.pipeline_result.steps.get(name) if self.pipeline_result is not None else None
+        dlg = ConvertDialog(st.image if st is not None else self.image, self.path, self, step)
+        if dlg.exec() != QDialog.DialogCode.Accepted or not dlg.changes():
+            return False
+        return self.set_convert(name, **dlg.changes())
+
+    def set_convert(self, name: str, **params) -> bool:
+        def change():
+            tool = copy.copy(self.pipeline.step(name).tool)
+            tool.set_params(**params)
+            again = job_edit.replace_tool(self.pipeline, name, tool, None)
+            return f"Train lại {', '.join(again)} vì ảnh để đo đã khác" if again else ""
+        return self._edit(f"sửa {name}", change, name, box=True)
+
     def _roi_on_train(self, tool, roi, fixture: str | None):
         """ROI vẽ trên ảnh đang mở → ROI trên ảnh train. Job luôn lưu ROI theo ảnh train, lúc chạy mới dời bằng T; vẽ trên ảnh khác mà
         lưu nguyên tọa độ thì ROI bị dời hai lần."""
         if roi is None or fixture is None or self.pipeline_train_image is None or self._is_current(self.pipeline_train_image):
             return roi
-        st = self.pipeline.run(self.image, partial=True).steps[fixture]
+        st = self.pipeline.run(self.image, partial=True, from_raw=is_raw(self.path)).steps[fixture]
         train = self.pipeline_train_image.name
         if not st.success:
             raise ValueError(f"Trên ảnh này {fixture} không đặt được ({st.result.message}), nên không biết ROI nằm đâu trên vật. "
@@ -1919,6 +1932,8 @@ class MainWindow(QMainWindow):
         step = self.pipeline.step(name)
         if isinstance(step, GeometryStep):
             self.edit_geometry_dialog(name)
+        elif isinstance(step, ToolStep) and step.tool.changes_image:
+            self.edit_convert_dialog(name)
         elif isinstance(step, (ToolStep, ScriptStep)):
             self.begin_step_edit(name)
         elif isinstance(step, GaugeStep):
@@ -1935,6 +1950,8 @@ class MainWindow(QMainWindow):
         why = ""
         if isinstance(step, GeometryStep):
             return self.edit_geometry_dialog(name)
+        if isinstance(step, ToolStep) and step.tool.changes_image:
+            return self.edit_convert_dialog(name)
         if isinstance(step, ScriptStep):
             return self._begin_script_edit(step)
         if self.image is None:
@@ -1961,6 +1978,7 @@ class MainWindow(QMainWindow):
             e.form = self.form.values()
         finally:
             self._loading = False
+        self._show_edit_image()
         self._show_code_of(step)
         e.code = self.code_panel.text()
         self.panel_tabs.setCurrentIndex(1 if code else 0)
@@ -2016,6 +2034,12 @@ class MainWindow(QMainWindow):
         self.edit_note.setText("\n".join(t for t in ("Job chỉ đổi khi bấm Áp dụng.", where, f"Nhận qua dây, không sửa ở đây: {', '.join(wired)}" if wired else "")
                                          if t))
 
+    def _show_edit_image(self):
+        """Chỉnh một tool thì nhìn đúng ảnh mà tool đó nhận trong job (có thể là ảnh trước bước ImageConvert)."""
+        st = self.pipeline_result.steps.get(self.editing.step.name) if self.pipeline_result is not None else None
+        if st is not None and st.image is not None:
+            self._show(st.image)
+
     def _train_to_here(self, step: ToolStep) -> tuple[Transform2D | None, str]:
         """(phép dời ROI của bước này từ ảnh train sang ảnh đang mở, vì sao không biết được)."""
         train = self.pipeline_train_image
@@ -2051,6 +2075,7 @@ class MainWindow(QMainWindow):
             return
         self._loading = True
         try:
+            self._show_edit_image()
             self._place_edit()
         finally:
             self._loading = False
@@ -2177,12 +2202,14 @@ class MainWindow(QMainWindow):
                 image = load_gray(train)
             except (OSError, ValueError, TypeError):
                 return f"{names} chưa train: không mở được ảnh train {train}"
-        bad = {n: why for n, why in p.train_missing(image).items() if n in todo}
+        bad = {n: why for n, why in p.train_missing(image, is_raw(self.pipeline_train_image)).items() if n in todo}
         return "; ".join(f"{n} chưa train được: {why}" for n, why in bad.items())
 
     def _draw_pipeline(self):
         if self.pipeline_result is not None:
             res = self.pipeline_result
+            if self.result_image is self.image:       # tắt "Tự chạy" thì kết quả có thể là của ảnh trước
+                self._show(self.image if res.image is None else res.image)
             self.view.set_graphics(res.graphics(rois=self.pipe_rois.isChecked()), "   ".join(res.unseen_failures()))
 
     @staticmethod
@@ -2293,7 +2320,7 @@ class MainWindow(QMainWindow):
             return
         h, w = self.image.shape
         col, row = round(x), round(y)          # pixel chứa điểm: tâm pixel là số nguyên
-        val = f"{self.image[row, col]}" if 0 <= col < w and 0 <= row < h else "—"
+        val = f"{self.view.image[row, col]}" if 0 <= col < w and 0 <= row < h else "—"
         mm = ""
         c = self.calibration
         if c is not None and (c.image_size is None or tuple(c.image_size) == (w, h)):

@@ -82,7 +82,27 @@ def _commit(pipeline: Pipeline, steps: list[Step], outputs: list[JobOutput] | No
         Pipeline(pipeline.name, steps, outputs)
     except TypeError as exc:                     # vd. Tool không nhận loại ROI này
         raise ValueError(str(exc)) from None
-    pipeline.steps, pipeline.outputs = steps, outputs
+    pipeline.steps, pipeline.outputs = _retrain_after_new_image(pipeline.steps, steps), outputs
+
+
+def _image_recipe(steps: list[Step]) -> dict[str, tuple]:
+    """Bước nhìn ảnh → ảnh của nó đã qua những phép đổi nào."""
+    out, recipe = {}, ()
+    for s in steps:
+        if isinstance(s, ToolStep) and not isinstance(s, GeometryStep):
+            out[s.name] = recipe
+            if s.tool.changes_image:
+                recipe += ((tuple(s.tool.get_params().items()), s.links),)
+    return out
+
+
+def _retrain_after_new_image(old: list[Step], new: list[Step]) -> list[Step]:
+    """Thêm, xóa, dời hoặc sửa một bước đổi ảnh: tool phía dưới nhìn ảnh khác, nên tư thế train đo trên ảnh cũ không còn đúng (buổi 26)."""
+    before, after = _image_recipe(old), _image_recipe(new)
+    for name, recipe in after.items():
+        if name in before and before[name] != recipe:
+            new = _retrain_after(new, name)
+    return new
 
 
 def _retrain_after(steps: list[Step], name: str, moved: bool = True) -> list[Step]:
@@ -94,7 +114,11 @@ def _retrain_after(steps: list[Step], name: str, moved: bool = True) -> list[Ste
 
     moved=False: chỉ các SỐ của bước `name` đổi (sửa code, buổi 23), vị trí nó tìm được giữ nguyên, nên Fixture bám thẳng vào nó không phải train lại."""
     changed, places, out = {name}, {name} if moved else set(), []
+    new_image = False                            # một bước đổi ảnh phía trên đã đổi kết quả: mọi tool nhìn ảnh bên dưới đo lại
     for s in steps:
+        if isinstance(s, ToolStep) and not isinstance(s, GeometryStep) and new_image:
+            changed.add(s.name)
+            places.add(s.name)
         if isinstance(s, FixtureStep):
             out.append(_forget(s) if places & set(s.sources) else s)
             continue
@@ -105,6 +129,7 @@ def _retrain_after(steps: list[Step], name: str, moved: bool = True) -> list[Ste
         if changed & set(refs):
             changed.add(s.name)
             places.add(s.name)
+        new_image |= isinstance(s, ToolStep) and s.tool.changes_image and s.name in places
         out.append(s)
     return out
 
@@ -249,7 +274,7 @@ def _wired(pipeline: Pipeline, src: str, src_out: str, dst: str, dst_in: str) ->
         raise ValueError("Dây vào tham số phải kèm giới hạn: dùng link_param")
     graph = job_graph(pipeline)
     if dst_in == IMAGE_IN.name:
-        raise ValueError("Ảnh vào đã nối sẵn cho mọi tool")
+        raise ValueError("Ảnh tự nối: mỗi tool nhận ảnh từ bước ImageConvert gần nhất phía trên nó, không có thì từ Ảnh vào. Muốn đổi thì kéo bước lên hoặc xuống")
     if dst_in == CALIB_IN.name:
         raise ValueError("Hiệu chuẩn gắn cho cả job, bằng menu Hiệu chuẩn ▸ Gắn vào Pipeline đang mở")
     if src == dst:
@@ -407,7 +432,7 @@ def set_code(pipeline: Pipeline, name: str, script) -> None:
     """Đặt code cho một bước tool hoặc bước Script. None = bỏ code. Đầu ra nào đang có dây mà code mới không còn tạo ra thì từ chối: để dây trỏ vào
     một số không tồn tại thì ảnh nào cũng LỖI."""
     step = pipeline.step(name)
-    if isinstance(step, ToolStep) and not isinstance(step, GeometryStep):
+    if isinstance(step, ToolStep) and not isinstance(step, GeometryStep) and not step.tool.changes_image:
         old, new = step.code, replace(step, code=script)
     elif isinstance(step, ScriptStep):
         old, new = step.script, replace(step, script=script)

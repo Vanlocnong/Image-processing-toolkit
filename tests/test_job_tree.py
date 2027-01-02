@@ -58,6 +58,7 @@ def test_wires_match_what_the_pipeline_uses(path):
     """Số dây và nguồn của từng bước phải đúng bằng tham chiếu trong Pipeline, không thừa không thiếu."""
     p = load_job(path).pipeline
     g = job_graph(p)
+    image = IMAGE_NODE                                            # buổi 26: bước đổi ảnh gần nhất phía trên
     for s in p.steps:
         got = [k.src for k in g.links if k.dst == s.name]
         if isinstance(s, ScriptStep):
@@ -67,7 +68,8 @@ def test_wires_match_what_the_pipeline_uses(path):
             if isinstance(s, GeometryStep):                       # bước dựng hình còn nhận Fixture và số đo cho tham số
                 want += ([s.fixture] if s.fixture else []) + [k.source for k in s.links]
         else:
-            want = [IMAGE_NODE] + ([s.fixture] if s.fixture else []) + [k.source for k in s.links]
+            want = [image] + ([s.fixture] if s.fixture else []) + [k.source for k in s.links]
+            image = s.name if s.tool.changes_image else image
         assert sorted(got) == sorted(want), s.name
 
 

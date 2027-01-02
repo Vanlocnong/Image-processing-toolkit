@@ -84,6 +84,8 @@ class ToolResult:
     pose: Transform2D | None = None
     # Đầu ra do code trong job thêm vào `values` (buổi 23): tên → đơn vị. Có tên ở đây = số do code tính, không phải do tool đo.
     code_units: dict[str, str] = field(default_factory=dict)
+    # Ảnh mới do tool tạo ra (ImageConvert, buổi 26): các bước phía dưới trong job nhận ảnh này. Khác overlay: overlay chỉ để nhìn.
+    image: np.ndarray | None = None
 
     def __getitem__(self, key: str) -> Any:
         return self.values[key]
@@ -159,6 +161,7 @@ class Tool(ABC):
     ROI_TYPES: ClassVar[tuple[type, ...]] = ()
     ROI_REQUIRED: ClassVar[bool] = False
     OUTPUTS: ClassVar[tuple[Terminal, ...]] = ()
+    changes_image: ClassVar[bool] = False       # True = trả về ảnh mới ở ToolResult.image cho các bước phía dưới (buổi 26)
     _registry: ClassVar[dict[str, type["Tool"]]] = {}
 
     def __init_subclass__(cls, **kw):
@@ -218,6 +221,11 @@ class Tool(ABC):
     def _configure(self) -> None:
         """Lớp con ghi đè: kiểm tra liên quan nhiều tham số + tính sẵn những thứ suy ra từ tham số.
         Được gọi sau mỗi lần tham số đổi."""
+
+    @property
+    def wants_bayer(self) -> bool:
+        """True = tool chờ ảnh Bayer chưa đổi sang xám (buổi 26)."""
+        return False
 
     def why_not_linkable(self, name: str) -> str:
         """Lý do riêng của tool này khiến một tham số dạng số không nhận dây được. Rỗng = được."""

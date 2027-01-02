@@ -692,3 +692,38 @@ def label_pipeline(train_image: np.ndarray, font: tuple):
         p.add_output(name, step, out)
     p.train(train_image)
     return p
+
+
+# --- ảnh Bayer (buổi 26) ---------------------------------------------------------------------------
+# Cảm biến giả lập: nền xanh, tấm cam, kênh đỏ và lam kém nhạy hơn lục nên cần cân bằng trắng. Mọi con số là SỐ TỰ ĐẶT.
+BAYER_GAINS = (1.6, 1.4)                     # (đỏ, lam)
+COLOR_BG, COLOR_PLATE = (25.0, 47.0, 87.0), (225.0, 182.0, 140.0)       # R, G, B của nền và của tấm; độ sáng xấp xỉ PLATE["levels"]
+
+
+def make_bayer(gray: np.ndarray, pattern: str = "RGGB", bits: int = 8, black: float = 0.0, noise: float = 1.5, seed: int = 0,
+               colored: bool = True, gains=BAYER_GAINS) -> np.ndarray:
+    """Ảnh xám không nhiễu (thang 0..255) → ảnh mà cảm biến Bayer chụp được. colored: mức xám của nền / tấm mang màu COLOR_BG / COLOR_PLATE,
+    mức ở giữa pha theo tỷ lệ, nên độ sáng vẫn là hàm bậc nhất của ảnh xám và mọi cạnh nằm đúng chỗ cũ."""
+    lo, hi = PLATE["levels"]["bg"], PLATE["levels"]["plate"]
+    a = (np.asarray(gray, np.float64) - lo) / (hi - lo)
+    span, out = (1 << bits) - 1 - black, np.zeros(gray.shape)
+    for i, c in enumerate(pattern):
+        k = "RGB".index(c)
+        full = COLOR_BG[k] + (COLOR_PLATE[k] - COLOR_BG[k]) * a if colored else np.asarray(gray, np.float64)
+        out[i // 2::2, i % 2::2] = (full / {"R": gains[0], "B": gains[1]}.get(c, 1.0))[i // 2::2, i % 2::2]
+    out += np.random.default_rng(seed).normal(0, noise, out.shape) if noise else 0.0
+    out = np.clip(np.rint(out / 255 * span + black), 0, (1 << bits) - 1)
+    return out.astype(np.uint8 if bits == 8 else np.uint16)
+
+
+def bayer_pipeline(train_bayer: np.ndarray, **params):
+    """Job đo lường buổi 12, thêm bước ImageConvert ở đầu. Ảnh vào là ảnh Bayer RGGB 8 bit."""
+    from vision_toolkit.core.job_edit import insert_step
+    from vision_toolkit.core.pipeline import ToolStep
+    from vision_toolkit.tools import ImageConvertTool
+    tool = ImageConvertTool(**{"pattern": "RGGB", "gain_r": BAYER_GAINS[0], "gain_b": BAYER_GAINS[1], **params})
+    p = plate_gauge_pipeline(tool.run(train_bayer).image)
+    p.name = "buoi26_anh_bayer"
+    insert_step(p, ToolStep("doi_anh", tool), 0)
+    p.train(train_bayer)
+    return p

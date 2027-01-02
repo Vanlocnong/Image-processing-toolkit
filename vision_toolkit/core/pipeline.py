@@ -35,6 +35,9 @@ mới, nên giá trị của ảnh này không dính sang ảnh sau, và job lư
 Code của tool (buổi 23): ToolStep.code chạy ngay sau tool, thêm đầu ra mới vào kết quả của bước đó (core/script.py).
 Mục [Outputs] (buổi 22): Pipeline.outputs, những số được chọn để báo ra. Không ảnh hưởng tới kết luận ĐẠT / KHÔNG ĐẠT.
 
+Đổi ảnh (buổi 26): tool có changes_image (ImageConvert) trả về ảnh mới. Mọi bước nhìn ảnh nằm DƯỚI nó nhận ảnh mới, bước nằm trên nhận ảnh
+cũ. Nó lỗi thì các bước dưới BỎ QUA, không chạy tạm trên ảnh chưa đổi.
+
 Nguyên tắc AN TOÀN: Fixture không đặt được (không thấy dấu định vị) ⇒ mọi bước dùng nó bị BỎ QUA và báo lỗi,
 KHÔNG chạy với ROI chưa dời hay với T của ảnh trước. Đo nhầm chỗ mà vẫn báo OK nguy hiểm hơn nhiều so với báo lỗi.
 Pipeline không giữ trạng thái giữa hai lần run (trừ pose_train): mỗi ảnh tính lại từ đầu.
@@ -63,14 +66,16 @@ COLOR_AXIS_Y = (80, 220, 80)       # trục y của fixture (lục)
 DAT, KHONG_DAT, LOI = "ĐẠT", "KHÔNG ĐẠT", "LỖI"      # kết luận cho cả ảnh: viewer, CSV, tự kiểm tra dùng chung
 
 FORMAT = "vision_toolkit.pipeline"
-VERSION = 7                        # 2 (buổi 12): thêm bước "gauge" · 3 (buổi 18): có hiệu chuẩn mm · 4 (buổi 21): có đầu vào chưa nối
+VERSION = 8                        # 2 (buổi 12): thêm bước "gauge" · 3 (buổi 18): có hiệu chuẩn mm · 4 (buổi 21): có đầu vào chưa nối
 #                                    5 (buổi 22): có dây vào tham số hoặc mục [Outputs] · 6 (buổi 23): có code · 7 (buổi 25): có bước dựng hình.
+#                                    8 (buổi 26): có bước đổi ảnh.
 #                                    Luôn ghi số nhỏ nhất đủ dùng.
 
 # Đầu vào CẦN nối mà chưa nối (buổi 21: job đang dựng dở, hoặc bước nguồn vừa bị xóa). Bước đó báo LỖI khi chạy.
 # Khác None ở `ToolStep.fixture`: None là người dùng CHỌN cho ROI đứng yên theo ảnh.
 UNWIRED = ""
 
+RAW_TWICE = "Ảnh RAW đã được đổi sang xám ngay khi đọc file, mà job còn bước đổi Bayer → xám: đổi hai lần thì số đo sai. Xóa bước đó khỏi job"
 CODE_OFF = "Code trong job chưa được phép chạy (menu Pipeline ▸ Cho phép chạy code trong job)"
 
 
@@ -129,6 +134,7 @@ class StepResult:
     transform: Transform2D | None = None
     skipped: bool = False
     sources: tuple[str, ...] = ()     # tên bước mà Fixture / Gauge / Script này lấy kết quả: để lần ngược về nguyên nhân gốc
+    image: np.ndarray | None = None   # ảnh mà bước này nhìn (None = không nhìn ảnh, hoặc không có ảnh)
     received: dict[str, Received] = field(default_factory=dict)      # tham số → giá trị nhận qua dây, kể cả khi ngoài giới hạn
 
     @property
@@ -156,6 +162,7 @@ class PipelineResult:
     steps: dict[str, StepResult]
     elapsed_ms: float = 0.0
     outputs: dict[str, float | bool | str | None] = field(default_factory=dict)     # mục [Outputs]; None = ảnh này không có số đó
+    image: np.ndarray | None = None        # ảnh sau bước đổi ảnh cuối cùng (không có bước nào: chính ảnh vào). None = đổi ảnh bị lỗi
 
     def __getitem__(self, name: str) -> ToolResult:
         return self.steps[name].result
@@ -297,6 +304,9 @@ class Pipeline:
                 raise ValueError(f"{step.name}: {step.fixture!r} không phải bước Fixture")
             if step.fixture is not None and step.roi is None and not isinstance(step, GeometryStep):
                 raise ValueError(f"{step.name}: dùng fixture thì cần ROI (không có ROI thì không có gì để dời)")
+            above = _last_converter(self.steps)
+            if step.tool.changes_image and above is not None and above.tool.wants_bayer == step.tool.wants_bayer:
+                raise ValueError(f"{step.name}: ảnh đã được đổi cùng chiều ở bước {above.name}, đổi hai lần thì số đo sai")
             if len({k.param for k in step.links}) != len(step.links):
                 raise ValueError(f"{step.name}: một tham số chỉ nhận được một dây")
             for k in step.links:
@@ -372,6 +382,12 @@ class Pipeline:
     def trained(self) -> bool:
         return not self.untrained()
 
+    @property
+    def wants_bayer(self) -> bool:
+        """Job chờ ảnh Bayer chưa đổi."""
+        first = _last_converter(self.steps, first=True)
+        return first is not None and first.tool.wants_bayer
+
     def untrained(self) -> list[str]:
         return [s.name for s in self.steps if isinstance(s, FixtureStep) and not s.fixture.trained]
 
@@ -400,7 +416,7 @@ class Pipeline:
             raise ValueError("Job chưa nối xong: " + "; ".join(f"{n} thiếu {label!r}" for n, label in missing))
 
     # --- chạy ------------------------------------------------------------------------------------
-    def train(self, image: np.ndarray) -> PipelineResult:
+    def train(self, image: np.ndarray, from_raw: bool = False) -> PipelineResult:
         """Chạy trên ảnh train và lấy pose của từng Fixture làm pose_train.
 
         Chạy theo thứ tự nên fixture trên được train xong (T = I trên ảnh này) trước khi fixture dưới đo nguồn của nó.
@@ -408,7 +424,7 @@ class Pipeline:
         """
         old = {s.name: s.fixture.train_pose for s in self.steps if isinstance(s, FixtureStep)}
         try:
-            res = self._run(image, training=frozenset(old))
+            res = self._run(image, frozenset(old), from_raw)
             bad = [s for s in res.steps.values() if s.kind == "fixture" and not s.success]
             if bad:
                 raise FixtureError(f"Không train được Fixture {bad[0].name}: {bad[0].result.message}")
@@ -419,28 +435,30 @@ class Pipeline:
                     s.fixture.train_pose = old[s.name]
             raise
 
-    def train_missing(self, image: np.ndarray) -> dict[str, str]:
+    def train_missing(self, image: np.ndarray, from_raw: bool = False) -> dict[str, str]:
         """Chỉ train những Fixture chưa có pose_train (vừa thêm, vừa đổi nguồn). Fixture đã train giữ nguyên.
         Trả về {tên: lý do} của những Fixture vẫn chưa train được. `image` phải là ẢNH TRAIN của job."""
         todo = frozenset(self.untrained())
         if not todo:
             return {}
-        res = self._run(image, training=todo)
+        res = self._run(image, todo, from_raw)
         return {n: res.steps[n].result.message for n in self.untrained()}
 
-    def run(self, image: np.ndarray, partial: bool = False) -> PipelineResult:
+    def run(self, image: np.ndarray, partial: bool = False, from_raw: bool = False) -> PipelineResult:
         """partial=True: chạy cả job đang dựng dở (viewer). Bước chưa nối / Fixture chưa train báo LỖI riêng bước đó, nên cả
-        job không bao giờ ĐẠT. Mặc định thì từ chối chạy: lên dây chuyền phải là job hoàn chỉnh."""
+        job không bao giờ ĐẠT. Mặc định thì từ chối chạy: lên dây chuyền phải là job hoàn chỉnh.
+        from_raw=True: ảnh đọc từ file RAW, đã là ảnh xám; bước đổi Bayer → xám đầu tiên sẽ báo LỖI (RAW_TWICE)."""
         if not partial:
             self.check_wired()
             if not self.trained:
                 raise FixtureError("Pipeline chưa train: gọi train(ảnh_train) trước (hoặc nạp file có train_pose)")
-        return self._run(image)
+        return self._run(image, from_raw=from_raw)
 
-    def _run(self, image: np.ndarray, training: frozenset[str] = frozenset()) -> PipelineResult:
+    def _run(self, image: np.ndarray, training: frozenset[str] = frozenset(), from_raw: bool = False) -> PipelineResult:
         """training: tên các Fixture lấy tư thế đo được ở lần chạy này làm pose_train."""
         t0 = time.perf_counter()
         done: dict[str, StepResult] = {}
+        seen, lost = image, ""                        # ảnh cho bước kế tiếp; lost = tên bước đổi ảnh bị lỗi
         calib_error = ""                              # ảnh khác cỡ lúc hiệu chuẩn: chỉ các phép đo mm lỗi, phép đo px vẫn chạy
         if self.calibration is not None:
             try:
@@ -451,7 +469,17 @@ class Pipeline:
             if isinstance(step, GeometryStep):
                 done[step.name] = self._run_geometry(step, image, done)
             elif isinstance(step, ToolStep):
-                done[step.name] = self._run_tool(step, image, done)
+                if seen is None:
+                    st = StepResult(step.name, "tool", ToolResult(step.tool.name, success=False, message=f"Bỏ qua: {lost} không đổi được ảnh"), skipped=True)
+                elif from_raw and step.tool.changes_image and step.tool.wants_bayer:
+                    st = StepResult(step.name, "tool", ToolResult(step.tool.name, success=False, message=RAW_TWICE))
+                else:
+                    st = self._run_tool(step, seen, done)
+                st.image = seen
+                done[step.name] = st
+                if step.tool.changes_image:
+                    from_raw = False
+                    seen, lost = (st.result.image, lost) if st.success else (None, lost or step.name)
                 if step.code is not None and done[step.name].success:
                     _run_code(step.code, done[step.name].result, self.code_allowed)
             elif isinstance(step, ScriptStep):
@@ -461,7 +489,7 @@ class Pipeline:
             else:
                 done[step.name] = self._run_gauge(step, done, self.calibration, calib_error)
         outputs = {o.name: _output_value(done.get(o.source), o) for o in self.outputs}
-        return PipelineResult(done, (time.perf_counter() - t0) * 1000, outputs)
+        return PipelineResult(done, (time.perf_counter() - t0) * 1000, outputs, seen)
 
     @staticmethod
     def _run_tool(step: ToolStep, image: np.ndarray, done: dict[str, StepResult]) -> StepResult:
@@ -597,6 +625,8 @@ class Pipeline:
             d["version"] = 6
         if any(isinstance(s, GeometryStep) for s in self.steps):
             d["version"] = 7
+        if any(isinstance(s, ToolStep) and s.tool.changes_image for s in self.steps):
+            d["version"] = 8
         if self.calibration is not None:
             d["calibration"] = self.calibration.to_dict()
         if self.outputs:
@@ -644,6 +674,11 @@ class Pipeline:
 
     def __repr__(self) -> str:
         return f"Pipeline({self.name!r}, {len(self.steps)} bước: {', '.join(self.names())})"
+
+
+def _last_converter(steps, first: bool = False) -> ToolStep | None:
+    found = [s for s in steps if isinstance(s, ToolStep) and s.tool.changes_image]
+    return found[0 if first else -1] if found else None
 
 
 class _SourceFailed(ValueError):

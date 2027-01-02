@@ -293,6 +293,28 @@ def run(report_path: str | Path, screenshot: str | Path | None = None) -> int:
         finally:
             fresh.close()
 
+    def bayer_and_raw():
+        """Buổi 26: job đo trên ảnh Bayer, file RAW kèm .json, và ghi ngược ra RAW."""
+        from ..io.raw_file import RawConfig, load_raw_gray, save_gray_as_raw
+        fresh, folder = MainWindow(), root / "samples" / "bayer"
+        try:
+            for job, files in (("buoi26_anh_bayer", (("lech_4_xoay_lon.png", DAT), ("loi_ranh_27.png", KHONG_DAT), ("loi_mat_dau_F.png", LOI))),
+                               ("buoi12_do_luong", (("raw/train.raw", DAT), ("raw/loi_ranh_27.raw", KHONG_DAT)))):
+                assert fresh.load_pipeline_file(app_paths.bundled_jobs_dir() / f"{job}.json")
+                for name, want in files:
+                    assert fresh.open_image(folder / name)
+                    res = fresh.pipeline_result
+                    assert res.verdict == want, f"{name} ra {res.verdict}, đúng phải là {want}"
+                    if want != LOI:
+                        numbers[f"bayer.{name}.rong_ranh"] = float(res["g_rong_ranh"]["measured"])
+            with tempfile.TemporaryDirectory() as d:
+                gray = fresh.image
+                save_gray_as_raw(Path(d) / "a.raw", gray, RawConfig(640, 480, 10, "GRBG", "mipi", method="neutral"))
+                assert (load_raw_gray(Path(d) / "a.raw") == gray).all(), "ghi rồi đọc lại RAW không ra ảnh cũ"
+            return "Bayer, RAW 10 bit, RAW 12 bit nén MIPI"
+        finally:
+            fresh.close()
+
     def user_dir_writable():
         d = app_paths.user_jobs_dir()
         d.mkdir(parents=True, exist_ok=True)
@@ -324,6 +346,7 @@ def run(report_path: str | Path, screenshot: str | Path | None = None) -> int:
         check("code trong job", code_in_job)
         check("đọc mã và chữ in", codes_and_text)
         check("dựng hình từ số đo", geometry)
+        check("ảnh Bayer và RAW", bayer_and_raw)
         check("ghi được vào thư mục người dùng", user_dir_writable)
         check("có đủ ảnh mẫu và icon", lambda: _bundled(root))
         check("không mượn file ngoài gói", self_contained)
@@ -346,7 +369,7 @@ def run(report_path: str | Path, screenshot: str | Path | None = None) -> int:
 
 
 def _bundled(root: Path) -> str:
-    n = {d: len(list((root / "samples" / d).glob("*.png"))) for d in ("images", "plate", "public", "sfr", "calib", "calib/vat", "anh_sang", "ma_va_chu")}
+    n = {d: len(list((root / "samples" / d).glob("*.png"))) for d in ("images", "plate", "public", "sfr", "calib", "calib/vat", "anh_sang", "ma_va_chu", "bayer")}
     assert all(n.values()), f"thiếu ảnh mẫu: {n}"
     assert app_icon_path().is_file(), "thiếu icon"
     return str(n)

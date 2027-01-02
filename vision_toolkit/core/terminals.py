@@ -155,6 +155,7 @@ def job_graph(pipeline) -> Graph:
         links.append(Link(src, src_out, dst, term.name, term.type))
 
     done: dict[str, Node] = {}
+    image_from = (IMAGE_NODE, IMAGE_OUT.name)          # đổi sang bước đổi ảnh gần nhất phía trên, đúng như Pipeline chạy (buổi 26)
     for s in pipeline.steps:
         if isinstance(s, FixtureStep):
             inputs = FIXTURE_ONE if len(s.sources) == 1 else FIXTURE_TWO
@@ -179,7 +180,9 @@ def job_graph(pipeline) -> Graph:
                 inputs = s.tool.source_terminals(None) + ((replace(PLACE_IN, optional=not lost),) if s.tool.placed else ())
             else:
                 inputs = (IMAGE_IN,) + ((replace(ROI_IN, optional=not lost),) if s.roi is not None else ())
-                connect(IMAGE_NODE, IMAGE_OUT.name, s.name, IMAGE_IN)
+                connect(*image_from, s.name, IMAGE_IN)
+                if s.tool.changes_image:
+                    image_from = (s.name, "image")
             if s.fixture is not None and not lost:
                 connect(s.fixture, "T", s.name, ROI_IN)
             for k in s.links:
@@ -237,6 +240,8 @@ def read_output(step_result, term: Terminal) -> Any:
         return step_result.result.pose
     if term.name == "T":
         return step_result.transform
+    if term.type == IMAGE:
+        return step_result.result.image
     if term.name == "passed":
         return step_result.result.passed
     obj = step_result.result.values

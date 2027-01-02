@@ -183,7 +183,7 @@ def test_write_error_stops_batch():
 def test_unexpected_exception_in_one_image_is_recorded(monkeypatch):
     pipe, items = histogram_pipe(), []
     real = pipe.run
-    monkeypatch.setattr(pipe, "run", lambda im: 1 / 0 if im[0, 0] == 1 else real(im))
+    monkeypatch.setattr(pipe, "run", lambda im, **kw: 1 / 0 if im[0, 0] == 1 else real(im, **kw))
     run_batch(pipe, Frames(3), lambda i, im: items.append(i))
     assert [i.verdict for i in items] == ["ĐẠT", "LỖI", "ĐẠT"] and "ZeroDivisionError" in items[1].error
 
