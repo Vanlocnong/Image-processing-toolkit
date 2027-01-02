@@ -310,8 +310,17 @@ def test_overlay_is_drawn_on_the_converted_image(sample, tmp_path):
     assert flat.std() < 3 < img[5:25, 300:340].astype(float).std()
 
 
+def _rounded(x):
+    """Số thực làm tròn 9 chữ số: tư thế train tính trên Windows và Linux lệch nhau cỡ 1e-14."""
+    if isinstance(x, dict):
+        return {k: _rounded(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_rounded(v) for v in x]
+    return round(x, 9) if isinstance(x, float) else x
+
+
 def test_bayer_pipeline_builder_matches_the_sample(sample):
-    assert bayer_pipeline(load_gray(BAYER / "train.png")).to_dict()["steps"] == sample.to_dict()["steps"]
+    assert _rounded(bayer_pipeline(load_gray(BAYER / "train.png")).to_dict()["steps"]) == _rounded(sample.to_dict()["steps"])
 
 
 # --- bảng tên trường riêng (tên và số dưới đây là bịa) ---------------------------------------------
